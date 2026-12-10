@@ -17,3 +17,11 @@ Actual commands and observed results, recorded as work happens.
   in the DB, expired-token rejection, deleted-user token rejection.
 - Admin CLI: created admin@test.local on gather_test; second run reported
   "already exists" with no changes.
+
+## Phase 3 — events (RED → GREEN)
+- RED: events tests 15 failed (empty router 404s). Money tests passed
+  immediately — the helpers were implemented in Phase 1; recorded honestly.
+- GREEN: full suite 29 passed (files run sequentially via
+  `fileParallelism: false` — parallel files shared one test DB and
+  interfered; one worker IPC flake observed and did not recur on re-run).
+- Seed CLI: 6 events inserted on first run, 0 on re-run (idempotent).

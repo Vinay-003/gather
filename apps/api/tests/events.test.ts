@@ -32,6 +32,12 @@ async function adminToken(): Promise<string> {
   return token;
 }
 
+function updateBody(overrides: Record<string, unknown> = {}) {
+  const body = eventBody(overrides);
+  delete (body as Record<string, unknown>).availableSeats;
+  return body;
+}
+
 function eventBody(overrides: Record<string, unknown> = {}) {
   seq += 1;
   return {
@@ -160,12 +166,12 @@ describe("admin update / add-seats / delete", () => {
     const updated = await request(app)
       .put(`/api/events/${b.body.id}`)
       .set(auth)
-      .send(eventBody({ code: "UPD-B", name: "Renamed Gala", ticketPrice: "750.00" }));
+      .send(updateBody({ code: "UPD-B", name: "Renamed Gala", ticketPrice: "750.00" }));
     expect(updated.status).toBe(200);
     expect(updated.body.name).toBe("Renamed Gala");
     expect(updated.body.ticketPrice).toBe("750.00");
     expect(updated.body.capacity).toBe(100);
-    const clash = await request(app).put(`/api/events/${b.body.id}`).set(auth).send(eventBody({ code: "UPD-A" }));
+    const clash = await request(app).put(`/api/events/${b.body.id}`).set(auth).send(updateBody({ code: "UPD-A" }));
     expect(clash.status).toBe(409);
     void a;
     const customer = await registerToken("cust2@example.com");
@@ -218,7 +224,7 @@ describe("admin update / add-seats / delete", () => {
       [new Date(Date.now() - 3_600_000)],
     );
     const id = inserted.rows[0]!.id;
-    const upd = await request(app).put(`/api/events/${id}`).set(auth).send(eventBody({ code: "PAST-UPD" }));
+    const upd = await request(app).put(`/api/events/${id}`).set(auth).send(updateBody({ code: "PAST-UPD" }));
     expect(upd.status).toBe(400);
     const seats = await request(app).post(`/api/events/${id}/add-seats`).set(auth).send({ seats: 5 });
     expect(seats.status).toBe(400);
