@@ -1,0 +1,9 @@
+{
+  "$comment": "Gather UI contract from 03-ui.md: editorial ticket marketplace, no gradients/glass, 12px card radius, restrained shadows, reduced motion respected.",
+  "radius": { "card": 12, "control": 8 },
+  "faces": ["Inter", "system sans", "Georgia"],
+  "shadow": { "policy": "restrained" },
+  "gradients": { "allow": false },
+  "glass": { "allow": false },
+  "motion": { "reducedMotion": "respect" }
+}

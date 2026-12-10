@@ -46,3 +46,10 @@ Actual commands and observed results, recorded as work happens.
 - Final: full API suite 48 tests passed (health 3, auth 10, events 13,
   money 3, bookings 10, concurrency 9), repeated 3x green. Concurrency
   cases also passed standalone multiple times.
+
+## Phase 5 — frontend (RED → GREEN)
+- RED: 8 component tests failed against stubs.
+- GREEN: 8 passed. Fixes found by tests: required Router wrappers in
+  tests, RTL cleanup in setup (DOM accumulated across tests), optional
+  QueryClient in dialog, exactOptionalPropertyTypes prop typing.
+- Build: vite production build succeeds (~153 kB gzip main chunk).

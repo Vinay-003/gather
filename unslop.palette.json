@@ -1,0 +1,13 @@
+{
+  "$comment": "Gather brand palette (from 03-ui.md spec). Declared colours are decisions, not drift.",
+  "brand": "Gather",
+  "colours": [
+    { "hex": "#F7F5F0", "role": "ground" },
+    { "hex": "#182421", "role": "ink" },
+    { "hex": "#17483B", "role": "signal-deep-green" },
+    { "hex": "#66736D", "role": "muted" },
+    { "hex": "#D8E86A", "role": "accent-lime" },
+    { "hex": "#FFFFFF", "role": "surface" },
+    { "hex": "#DCE2DC", "role": "border" }
+  ]
+}

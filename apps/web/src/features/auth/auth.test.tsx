@@ -55,8 +55,8 @@ describe("login form", () => {
         <LoginPage />
       </MemoryRouter>,
     );
-    await userEvent.type(screen.getByLabelText(/email/i), "a@example.com");
-    await userEvent.type(screen.getByLabelText(/password/i), "password-12345");
+    await userEvent.type(screen.getByLabelText("Email"), "a@example.com");
+    await userEvent.type(screen.getByLabelText("Password"), "password-12345");
     await userEvent.click(screen.getByRole("button", { name: /sign in/i }));
     expect(await vi.waitFor(() => vi.mocked(api.api.login).mock.calls.length)).toBeGreaterThan(0);
     expect(vi.mocked(api.api.login).mock.calls[0]?.[0]).toMatchObject({ email: "a@example.com" });
@@ -70,9 +70,9 @@ describe("register form", () => {
         <RegisterPage />
       </MemoryRouter>,
     );
-    await userEvent.type(screen.getByLabelText(/name/i), "Asha Rao");
-    await userEvent.type(screen.getByLabelText(/email/i), "a@example.com");
-    await userEvent.type(screen.getByLabelText(/password/i), "short");
+    await userEvent.type(screen.getByLabelText("Display name"), "Asha Rao");
+    await userEvent.type(screen.getByLabelText("Email"), "a@example.com");
+    await userEvent.type(screen.getByLabelText("Password"), "short");
     await userEvent.click(screen.getByRole("button", { name: /create/i }));
     expect(await screen.findByText(/12/i)).toBeInTheDocument();
     expect(vi.mocked(api.api.register)).not.toHaveBeenCalled();
@@ -81,9 +81,14 @@ describe("register form", () => {
 
 describe("header and route guards", () => {
   it("shows the admin link only to admins", () => {
-    const { rerender } = render(<Header user={customer} onSignOut={() => undefined} />);
+    const wrap = (user: typeof customer | typeof admin) => (
+      <MemoryRouter>
+        <Header user={user} onSignOut={() => undefined} />
+      </MemoryRouter>
+    );
+    const { rerender } = render(wrap(customer));
     expect(screen.queryByRole("link", { name: /admin/i })).not.toBeInTheDocument();
-    rerender(<Header user={admin} onSignOut={() => undefined} />);
+    rerender(wrap(admin));
     expect(screen.getByRole("link", { name: /admin/i })).toBeInTheDocument();
   });
 
