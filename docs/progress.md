@@ -28,7 +28,9 @@ Started: 2026-12-11. Deadline: 2026-12-13 22:00 IST (per plan).
 - [x] Phase 1: schema, migrations, infra, health (env validation, pool,
       error envelope, request ID). Seed/admin CLIs land with their modules
       in Phases 2–3 (they depend on those services).
-- [ ] Phase 2: auth (TDD)
+- [x] Phase 2: auth (TDD) — register/login/me, Argon2id, JWT 30min,
+      DB-authoritative role, concurrent duplicate registration, admin CLI
+      verified against gather_test (create + idempotent re-run).
 - [ ] Phase 3: events (TDD)
 - [ ] Phase 4: bookings + concurrency (TDD)
 - [ ] Phase 5: frontend

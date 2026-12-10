@@ -8,3 +8,12 @@ Actual commands and observed results, recorded as work happens.
 - GREEN: same command — 3 passed. Migrations applied to real PostgreSQL
   `gather_test` (Supabase PG 17, session pooler aws-1-ap-south-1) via test
   setup; `/health/ready` verified with a real `SELECT 1`.
+
+## Phase 2 — auth (RED → GREEN)
+- RED: `pnpm --filter @gather/api test -- tests/auth.test.ts` — 10 failed
+  (404 from empty router), health 3 passed.
+- GREEN: full suite 13 passed. Includes concurrent duplicate registration
+  (exactly one 201) against real PostgreSQL, argon2id hash prefix checked
+  in the DB, expired-token rejection, deleted-user token rejection.
+- Admin CLI: created admin@test.local on gather_test; second run reported
+  "already exists" with no changes.
