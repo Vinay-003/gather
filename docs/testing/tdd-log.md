@@ -53,3 +53,18 @@ Actual commands and observed results, recorded as work happens.
   tests, RTL cleanup in setup (DOM accumulated across tests), optional
   QueryClient in dialog, exactOptionalPropertyTypes prop typing.
 - Build: vite production build succeeds (~153 kB gzip main chunk).
+
+## Phase 6 — E2E & QA
+- Playwright (real API + gather_test DB): customer journey (register →
+  search → book → history → cancel), admin journey (form create →
+  add seats), mobile 390px (no horizontal overflow). Spec bugs found by
+  runs: shared registration email across tests, search-debounce race,
+  responsive duplicate rows; all fixed in the spec, not by weakening
+  assertions. 3/3 passed on final run.
+- Coverage (API): all-files lines 82.26% / branches 77.38%; excluding
+  entrypoints/scripts/declarative schema: lines 94.20% / branches 78.18%.
+- Smoke: 50 concurrent authenticated list requests, 0 errors,
+  p50≈891ms p95≈1040ms (pooler latency included; local-only claim).
+- axe-core on /login: 1 violation (page-has-heading-one) → fixed to h1.
+- agent-browser: admin login + discovery QA; screenshots in
+  docs/screenshots/ (Playwright) + agent-browser-discovery.png.

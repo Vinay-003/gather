@@ -48,7 +48,10 @@ Started: 2026-12-11. Deadline: 2026-12-13 22:00 IST (per plan).
       Unslop scan: 21/100 traces, palette config recognised; K3/SD1 hits
       are false positives (global focus ring in styles.css; danger red
       misread as accent).
-- [ ] Phase 6: E2E / QA / a11y / screenshots (agent-browser + Playwright)
+- [x] Phase 6: E2E / QA / a11y / screenshots — Playwright 3/3 journeys,
+      agent-browser visual QA, axe (1 violation found & fixed: h1),
+      coverage measured (see docs/testing/test-report.md), load smoke
+      50 concurrent / 0 errors.
 - [ ] Phase 7: deploy (Vercel + Render), CI
 - [ ] Phase 8: README, ADRs, test report, final audit
 
