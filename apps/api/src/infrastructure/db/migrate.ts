@@ -45,7 +45,7 @@ import { createPool as _createPool } from "./pool.js";
 
 const _isMain = !!process.argv[1] && /migrate\.(ts|js)$/.test(process.argv[1].replace(/\\/g, "/"));
 if (_isMain) {
-  const rootEnv = join(dirname(fileURLToPath(import.meta.url)), "../../../../.env");
+  const rootEnv = join(dirname(fileURLToPath(import.meta.url)), "../../../../../.env");
   let url = process.env.MIGRATION_DATABASE_URL ?? process.env.DATABASE_URL;
   if (!url && _existsSync(rootEnv)) {
     const m = /^supabase_db_password=(.+)$/m.exec(_readFileSync(rootEnv, "utf8"));

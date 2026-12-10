@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: gather-api
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: corepack pnpm install --frozen-lockfile && corepack pnpm --filter @gather/contracts build && corepack pnpm --filter @gather/api build
+    startCommand: corepack pnpm --filter @gather/api run start
+    healthCheckPath: /health/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_ISSUER
+        value: gather
+      - key: JWT_AUDIENCE
+        value: gather-web
+      - key: CORS_ORIGINS
+        sync: false
+      - key: DB_POOL_MAX
+        value: "5"
+      - key: LOG_LEVEL
+        value: info

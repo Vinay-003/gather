@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: gather
+          POSTGRES_PASSWORD: gather
+          POSTGRES_DB: gather_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gather"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://gather:gather@localhost:5432/gather_test
+      JWT_SECRET: ci-test-secret-for-github-actions-only-32ch
+      CORS_ORIGINS: http://localhost:4173
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.15.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm -r run typecheck
+      - name: Build workspace
+        run: pnpm -r run build
+      - name: API tests with coverage
+        run: pnpm --filter @gather/api exec vitest run --coverage
+      - name: Web component tests
+        run: pnpm --filter @gather/web test
+      - name: Install Playwright chromium
+        run: pnpm --filter @gather/web exec playwright install --with-deps chromium
+      - name: Playwright E2E (real API + PostgreSQL)
+        run: pnpm --filter @gather/web exec playwright test
+        env:
+          CI: "true"
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-coverage
+          path: apps/api/coverage
+          if-no-files-found: ignore
+      - name: Upload Playwright results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: |
+            apps/web/test-results
+            apps/web/playwright-report
+          if-no-files-found: ignore
