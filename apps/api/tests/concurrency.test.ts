@@ -1,0 +1,229 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import request from "supertest";
+import jwt from "jsonwebtoken";
+import { randomUUID } from "node:crypto";
+import { makeApp, makePool, resetDb } from "./helpers.js";
+import type { Pool } from "../src/infrastructure/db/pool.js";
+import { BookingsRepository } from "../src/modules/bookings/repository.js";
+
+const SECRET = "test-secret-for-local-tests-only-32bytes!";
+const DUMMY_HASH = "$argon2id$v=19$m=19456,t=2,p=1$RohZvMR3tKlsk1siSlB6cA$uOPjg0edIs6eZo+NSUcuKURk/RRE1b8mncS8ztsIO3c";
+
+let pool: Pool;
+let poolB: Pool;
+let appA: ReturnType<typeof makeApp>;
+let appB: ReturnType<typeof makeApp>;
+
+beforeAll(async () => {
+  pool = makePool(10);
+  poolB = makePool(10);
+});
+afterAll(async () => {
+  await pool.end();
+  await poolB.end();
+});
+beforeEach(async () => {
+  await resetDb(pool);
+  appA = makeApp(pool);
+  appB = makeApp(poolB);
+});
+
+function tokenFor(userId: string): string {
+  return jwt.sign({ role: "CUSTOMER" }, SECRET, {
+    algorithm: "HS256",
+    issuer: "gather",
+    audience: "gather-web",
+    subject: userId,
+    expiresIn: 1800,
+  });
+}
+
+async function makeUser(email: string): Promise<string> {
+  const r = await pool.query<{ id: string }>(
+    "INSERT INTO users (email, display_name, password_hash) VALUES ($1,'Race User',$2) RETURNING id",
+    [email, DUMMY_HASH],
+  );
+  return r.rows[0]!.id;
+}
+
+async function makeAdmin(): Promise<string> {
+  const r = await pool.query<{ id: string }>(
+    "INSERT INTO users (email, display_name, password_hash, role) VALUES ('race-admin@example.com','Admin',$1,'ADMIN') RETURNING id",
+    [DUMMY_HASH],
+  );
+  return r.rows[0]!.id;
+}
+
+async function makeEvent(overrides: { availableSeats?: number; pricePaise?: number; startsAt?: Date } = {}): Promise<string> {
+  const r = await pool.query<{ id: string }>(
+    `INSERT INTO events (code,name,venue,category,starts_at,price_paise,capacity,available_seats)
+     VALUES ($1,'Race Event','Arena','CONCERT',$2,$3,$4,$4) RETURNING id`,
+    [
+      `RACE-${randomUUID().slice(0, 8)}`,
+      overrides.startsAt ?? new Date(Date.now() + 86_400_000),
+      overrides.pricePaise ?? 10000,
+      overrides.availableSeats ?? 10,
+    ],
+  );
+  return r.rows[0]!.id;
+}
+
+async function invariant(eventId: string): Promise<{ available: number; capacity: number; confirmed: number }> {
+  const e = await pool.query<{ available_seats: number; capacity: number }>("SELECT available_seats, capacity FROM events WHERE id=$1", [eventId]);
+  const b = await pool.query<{ confirmed: string }>(
+    "SELECT COALESCE(sum(tickets),0)::text AS confirmed FROM bookings WHERE event_id=$1 AND status='CONFIRMED'",
+    [eventId],
+  );
+  return { available: e.rows[0]!.available_seats, capacity: e.rows[0]!.capacity, confirmed: Number(b.rows[0]!.confirmed) };
+}
+
+const book = (app: ReturnType<typeof makeApp>, userId: string, eventId: string, tickets = 1, key?: string) => {
+  let req = request(app).post(`/api/events/${eventId}/book`).set("Authorization", `Bearer ${tokenFor(userId)}`);
+  if (key) req = req.set("Idempotency-Key", key);
+  return req.send({ tickets });
+};
+
+describe("concurrency (real PostgreSQL, independent connections)", () => {
+  it("20 buyers race for 10 seats: exactly 10 succeed, invariant holds", async () => {
+    const eventId = await makeEvent({ availableSeats: 10 });
+    const users = await Promise.all(Array.from({ length: 20 }, (_, i) => makeUser(`racer${i}@example.com`)));
+    const results = await Promise.all(users.map((u, i) => book(i % 2 ? appB : appA, u, eventId)));
+    const ok = results.filter((r) => r.status === 201);
+    const conflicts = results.filter((r) => r.status === 409);
+    expect(ok).toHaveLength(10);
+    expect(conflicts).toHaveLength(10);
+    const inv = await invariant(eventId);
+    expect(inv.available + inv.confirmed).toBe(inv.capacity);
+    expect(inv.available).toBe(0);
+  });
+
+  it("two buyers race for the last seat: exactly one succeeds", async () => {
+    const eventId = await makeEvent({ availableSeats: 1 });
+    const [u1, u2] = await Promise.all([makeUser("last1@example.com"), makeUser("last2@example.com")]);
+    const results = await Promise.all([book(appA, u1, eventId), book(appB, u2, eventId)]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect((await invariant(eventId)).available).toBe(0);
+  });
+
+  it("two concurrent cancels of one booking: one succeeds, seats restored exactly once", async () => {
+    const eventId = await makeEvent({ availableSeats: 5 });
+    const user = await makeUser("canceller@example.com");
+    const booked = await book(appA, user, eventId, 2);
+    expect(booked.status).toBe(201);
+    const cancel = (app: ReturnType<typeof makeApp>) =>
+      request(app).post(`/api/bookings/${booked.body.id}/cancel`).set("Authorization", `Bearer ${tokenFor(user)}`).send({});
+    const results = await Promise.all([cancel(appA), cancel(appB)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const inv = await invariant(eventId);
+    expect(inv.confirmed).toBe(0);
+    expect(inv.available).toBe(5);
+  });
+
+  it("same idempotency key fired 10x in parallel: one booking, one decrement, one id", async () => {
+    const eventId = await makeEvent({ availableSeats: 5 });
+    const user = await makeUser("idem@example.com");
+    const key = randomUUID();
+    const results = await Promise.all(Array.from({ length: 10 }, (_, i) => book(i % 2 ? appB : appA, user, eventId, 2, key)));
+    const ids = new Set(results.map((r) => r.body.id));
+    expect(ids.size).toBe(1);
+    expect(results.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(results.filter((r) => r.status === 200)).toHaveLength(9);
+    const inv = await invariant(eventId);
+    expect(inv.confirmed).toBe(2);
+    expect(inv.available).toBe(3);
+  });
+
+  it("concurrent add-seats + bookings + cancel preserve the invariant", async () => {
+    const eventId = await makeEvent({ availableSeats: 4 });
+    const adminId = await makeAdmin();
+    const users = await Promise.all(Array.from({ length: 6 }, (_, i) => makeUser(`mix${i}@example.com`)));
+    const initial = await book(appA, users[0]!, eventId, 1);
+    expect(initial.status).toBe(201);
+    const ops = await Promise.all([
+      request(appA).post(`/api/events/${eventId}/add-seats`).set("Authorization", `Bearer ${tokenFor(adminId)}`).send({ seats: 10 }),
+      ...users.slice(1).map((u) => book(appB, u, eventId, 1)),
+      request(appB).post(`/api/bookings/${initial.body.id}/cancel`).set("Authorization", `Bearer ${tokenFor(users[0]!)}`).send({}),
+    ]);
+    expect(ops[0]!.status).toBe(200);
+    const inv = await invariant(eventId);
+    expect(inv.available + inv.confirmed).toBe(inv.capacity);
+    expect(inv.available).toBeGreaterThanOrEqual(0);
+  });
+
+  it("price update racing a booking yields a coherent snapshot (total = unit x tickets)", async () => {
+    const eventId = await makeEvent({ availableSeats: 10, pricePaise: 10000 });
+    const adminId = await makeAdmin();
+    const user = await makeUser("snap@example.com");
+    const ev = await pool.query<{ code: string; name: string; venue: string; category: string; starts_at: Date }>(
+      "SELECT code,name,venue,category,starts_at FROM events WHERE id=$1",
+      [eventId],
+    );
+    const e = ev.rows[0]!;
+    const [booked, updated] = await Promise.all([
+      book(appA, user, eventId, 3),
+      request(appB)
+        .put(`/api/events/${eventId}`)
+        .set("Authorization", `Bearer ${tokenFor(adminId)}`)
+        .send({ code: e.code, name: e.name, venue: e.venue, category: e.category, startsAt: e.starts_at.toISOString(), ticketPrice: "250.00" }),
+    ]);
+    expect(updated.status).toBe(200);
+    expect(booked.status).toBe(201);
+    expect(["100.00", "250.00"]).toContain(booked.body.unitPrice);
+    const expectedTotal = booked.body.unitPrice === "100.00" ? "300.00" : "750.00";
+    expect(booked.body.totalPrice).toBe(expectedTotal);
+  });
+
+  it("delete racing a booking: never both deleted and confirmed-booked", async () => {
+    const eventId = await makeEvent({ availableSeats: 5 });
+    const adminId = await makeAdmin();
+    const user = await makeUser("delrace@example.com");
+    const [booked, deleted] = await Promise.all([
+      book(appA, user, eventId),
+      request(appB).delete(`/api/events/${eventId}`).set("Authorization", `Bearer ${tokenFor(adminId)}`),
+    ]);
+    const row = await pool.query<{ deleted_at: Date | null }>("SELECT deleted_at FROM events WHERE id=$1", [eventId]);
+    const inv = await invariant(eventId);
+    if (row.rows[0]!.deleted_at) {
+      expect(deleted.status).toBe(204);
+      expect(booked.status).not.toBe(201);
+      expect(inv.confirmed).toBe(0);
+    } else {
+      expect(deleted.status).toBe(409);
+      expect(booked.status).toBe(201);
+    }
+  });
+
+  it("rollback: failure after the seat decrement leaves seats and bookings unchanged", async () => {
+    const eventId = await makeEvent({ availableSeats: 5 });
+    const user = await makeUser("rollback@example.com");
+    const original = BookingsRepository.prototype.insert;
+    BookingsRepository.prototype.insert = async () => {
+      throw new Error("injected failure after decrement");
+    };
+    try {
+      const res = await book(appA, user, eventId);
+      expect(res.status).toBe(500);
+    } finally {
+      BookingsRepository.prototype.insert = original;
+    }
+    const inv = await invariant(eventId);
+    expect(inv.available).toBe(5);
+    expect(inv.confirmed).toBe(0);
+  });
+
+  it("booking blocked on the event lock past start time rejects after release (DB clock)", async () => {
+    const startsAt = new Date(Date.now() + 2_200);
+    const eventId = await makeEvent({ availableSeats: 5, startsAt });
+    const user = await makeUser("slowlock@example.com");
+    const client = await pool.connect();
+    await client.query("BEGIN");
+    await client.query("SELECT id FROM events WHERE id=$1 FOR UPDATE", [eventId]);
+    const bookingPromise = book(appA, user, eventId);
+    await new Promise((r) => setTimeout(r, 2_600));
+    await client.query("COMMIT");
+    client.release();
+    const res = await bookingPromise;
+    expect(res.status).toBe(409);
+    expect((await invariant(eventId)).available).toBe(5);
+  }, 30_000);
+});
