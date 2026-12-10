@@ -1,10 +1,252 @@
+import type { Express } from "express";
+import swaggerUi from "swagger-ui-express";
 import type { Config } from "./config/env.js";
+
+const errorSchema = {
+  type: "object",
+  required: ["error"],
+  properties: {
+    error: {
+      type: "object",
+      required: ["code", "message", "requestId"],
+      properties: {
+        code: { type: "string" },
+        message: { type: "string" },
+        details: {},
+        requestId: { type: "string" },
+      },
+    },
+  },
+};
+
+const responses = (description: string, schema?: object) => ({
+  description,
+  content: schema ? { "application/json": { schema } } : undefined,
+});
+
+const err = { description: "Error envelope", content: { "application/json": { schema: errorSchema } } };
+const authHeader = [{ bearerAuth: [] }];
+const idParam = [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }];
+const pageParams = [
+  { name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } },
+  { name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 12 } },
+];
+
+const eventDto = {
+  type: "object",
+  required: ["id", "code", "name", "venue", "category", "startsAt", "ticketPrice", "capacity", "availableSeats", "description"],
+  properties: {
+    id: { type: "string", format: "uuid" },
+    code: { type: "string" },
+    name: { type: "string" },
+    venue: { type: "string" },
+    category: { type: "string", enum: ["CONCERT", "CONFERENCE", "SPORTS", "THEATRE", "OTHER"] },
+    startsAt: { type: "string", format: "date-time" },
+    ticketPrice: { type: "string", example: "499.00" },
+    capacity: { type: "integer" },
+    availableSeats: { type: "integer" },
+    description: { type: "string" },
+  },
+};
+
+const eventInput = {
+  type: "object",
+  required: ["code", "name", "venue", "category", "startsAt", "ticketPrice"],
+  properties: {
+    code: { type: "string" },
+    name: { type: "string" },
+    venue: { type: "string" },
+    category: { type: "string", enum: ["CONCERT", "CONFERENCE", "SPORTS", "THEATRE", "OTHER"] },
+    startsAt: { type: "string", format: "date-time", description: "Must include a timezone offset" },
+    ticketPrice: { type: "string", example: "499.00" },
+    description: { type: "string" },
+  },
+};
+
+const paginated = (item: object) => ({
+  type: "object",
+  required: ["items", "page", "pageSize", "total"],
+  properties: {
+    items: { type: "array", items: item },
+    page: { type: "integer" },
+    pageSize: { type: "integer" },
+    total: { type: "integer" },
+  },
+});
+
+const bookingDto = {
+  type: "object",
+  required: ["id", "eventId", "event", "tickets", "unitPrice", "totalPrice", "bookedAt", "status", "cancelledAt"],
+  properties: {
+    id: { type: "string", format: "uuid" },
+    eventId: { type: "string", format: "uuid" },
+    event: {
+      type: "object",
+      properties: {
+        id: { type: "string", format: "uuid" },
+        name: { type: "string" },
+        venue: { type: "string" },
+        startsAt: { type: "string", format: "date-time" },
+        category: { type: "string" },
+      },
+    },
+    tickets: { type: "integer" },
+    unitPrice: { type: "string" },
+    totalPrice: { type: "string" },
+    bookedAt: { type: "string", format: "date-time" },
+    status: { type: "string", enum: ["CONFIRMED", "CANCELLED"] },
+    cancelledAt: { type: "string", format: "date-time", nullable: true },
+  },
+};
+
+const userDto = {
+  type: "object",
+  required: ["id", "email", "displayName", "role"],
+  properties: {
+    id: { type: "string", format: "uuid" },
+    email: { type: "string" },
+    displayName: { type: "string" },
+    role: { type: "string", enum: ["CUSTOMER", "ADMIN"] },
+  },
+};
+
+const authResponse = {
+  type: "object",
+  required: ["accessToken", "expiresIn", "user"],
+  properties: {
+    accessToken: { type: "string" },
+    expiresIn: { type: "integer", example: 1800 },
+    user: userDto,
+  },
+};
 
 export function createOpenApi(config: Config) {
   void config;
   return {
     openapi: "3.1.0",
-    info: { title: "Gather API", version: "0.1.0" },
-    paths: {},
+    info: {
+      title: "Gather API",
+      version: "0.1.0",
+      description:
+        "Event ticket booking. Prices are decimal rupee strings; money is integer paise in the database. Booking is transactional and idempotency-key safe.",
+    },
+    components: {
+      securitySchemes: { bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" } },
+      schemas: { Error: errorSchema, Event: eventDto, Booking: bookingDto, User: userDto },
+    },
+    paths: {
+      "/api/auth/register": {
+        post: {
+          summary: "Register a customer",
+          requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["displayName", "email", "password"], properties: { displayName: { type: "string" }, email: { type: "string", format: "email" }, password: { type: "string", minLength: 12 } } } } } },
+          responses: { 201: responses("Auth response", authResponse), 400: err, 409: err, 429: err },
+        },
+      },
+      "/api/auth/login": {
+        post: {
+          summary: "Log in",
+          requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["email", "password"], properties: { email: { type: "string" }, password: { type: "string" } } } } } },
+          responses: { 200: responses("Auth response", authResponse), 401: err, 429: err },
+        },
+      },
+      "/api/auth/me": {
+        get: { summary: "Current user", security: authHeader, responses: { 200: responses("User", userDto), 401: err } },
+      },
+      "/api/events": {
+        post: {
+          summary: "Create an event (admin)",
+          security: authHeader,
+          requestBody: { required: true, content: { "application/json": { schema: { ...eventInput, required: [...eventInput.required, "availableSeats"], properties: { ...eventInput.properties, availableSeats: { type: "integer", minimum: 0 } } } } } },
+          responses: { 201: responses("Event", eventDto), 400: err, 401: err, 403: err, 409: err },
+        },
+        get: {
+          summary: "List upcoming events",
+          security: authHeader,
+          parameters: pageParams,
+          responses: { 200: responses("Paginated events", paginated(eventDto)), 401: err },
+        },
+      },
+      "/api/events/search": {
+        get: {
+          summary: "Search upcoming events",
+          security: authHeader,
+          parameters: [
+            ...pageParams,
+            { name: "name", in: "query", schema: { type: "string" } },
+            { name: "venue", in: "query", schema: { type: "string" } },
+            { name: "category", in: "query", schema: { type: "string", enum: ["CONCERT", "CONFERENCE", "SPORTS", "THEATRE", "OTHER"] } },
+            { name: "from", in: "query", schema: { type: "string", format: "date-time" }, description: "Inclusive" },
+            { name: "to", in: "query", schema: { type: "string", format: "date-time" }, description: "Exclusive" },
+            { name: "minPrice", in: "query", schema: { type: "string" } },
+            { name: "maxPrice", in: "query", schema: { type: "string" } },
+            { name: "q", in: "query", schema: { type: "string" }, description: "Substring match on name or venue" },
+          ],
+          responses: { 200: responses("Paginated events", paginated(eventDto)), 400: err, 401: err },
+        },
+      },
+      "/api/events/{id}": {
+        get: { summary: "Get an event", security: authHeader, parameters: idParam, responses: { 200: responses("Event", eventDto), 400: err, 404: err } },
+        put: {
+          summary: "Update an event (admin)",
+          security: authHeader,
+          parameters: idParam,
+          requestBody: { required: true, content: { "application/json": { schema: eventInput } } },
+          responses: { 200: responses("Event", eventDto), 400: err, 403: err, 404: err, 409: err },
+        },
+        delete: {
+          summary: "Soft-delete an event (admin)",
+          security: authHeader,
+          parameters: idParam,
+          responses: { 204: { description: "Deleted" }, 403: err, 404: err, 409: err },
+        },
+      },
+      "/api/admin/events": {
+        get: {
+          summary: "Admin list including past events (admin)",
+          security: authHeader,
+          parameters: pageParams,
+          responses: { 200: responses("Paginated events", paginated(eventDto)), 403: err },
+        },
+      },
+      "/api/events/{id}/book": {
+        post: {
+          summary: "Book tickets (idempotent with Idempotency-Key header)",
+          security: authHeader,
+          parameters: [...idParam, { name: "Idempotency-Key", in: "header", required: false, schema: { type: "string", format: "uuid" } }],
+          requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["tickets"], properties: { tickets: { type: "integer", minimum: 1 } } } } } },
+          responses: { 201: responses("Booking created", bookingDto), 200: responses("Booking replayed", bookingDto), 400: err, 404: err, 409: err, 503: err },
+        },
+      },
+      "/api/events/{id}/add-seats": {
+        post: {
+          summary: "Add seats (admin)",
+          security: authHeader,
+          parameters: idParam,
+          requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["seats"], properties: { seats: { type: "integer", minimum: 1 } } } } } },
+          responses: { 200: responses("Event", eventDto), 400: err, 403: err, 404: err },
+        },
+      },
+      "/api/bookings/me": {
+        get: {
+          summary: "My booking history",
+          security: authHeader,
+          parameters: pageParams,
+          responses: { 200: responses("Paginated bookings", paginated(bookingDto)), 401: err },
+        },
+      },
+      "/api/bookings/{id}/cancel": {
+        post: {
+          summary: "Cancel my booking",
+          security: authHeader,
+          parameters: idParam,
+          requestBody: { required: false, content: { "application/json": { schema: { type: "object", maxProperties: 0 } } } },
+          responses: { 200: responses("Cancelled booking", bookingDto), 404: err, 409: err },
+        },
+      },
+    },
   };
+}
+
+export function mountSwagger(app: Express, doc: ReturnType<typeof createOpenApi>): void {
+  app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(doc, { swaggerOptions: { url: "/api/openapi.json" } }));
 }

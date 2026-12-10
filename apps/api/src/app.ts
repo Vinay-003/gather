@@ -15,7 +15,7 @@ import { BookingsService } from "./modules/bookings/service.js";
 import { AuthRepository } from "./modules/auth/repository.js";
 import { EventsRepository } from "./modules/events/repository.js";
 import { BookingsRepository } from "./modules/bookings/repository.js";
-import { createOpenApi } from "./openapi.js";
+import { createOpenApi, mountSwagger } from "./openapi.js";
 
 export interface AppDeps {
   config: Config;
@@ -80,6 +80,7 @@ export function createApp(deps: AppDeps): Express {
 
   const openapi = createOpenApi(config);
   app.get("/api/openapi.json", (_req, res) => res.json(openapi));
+  mountSwagger(app, openapi);
 
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);
