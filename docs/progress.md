@@ -52,7 +52,14 @@ Started: 2026-12-11. Deadline: 2026-12-13 22:00 IST (per plan).
       agent-browser visual QA, axe (1 violation found & fixed: h1),
       coverage measured (see docs/testing/test-report.md), load smoke
       50 concurrent / 0 errors.
-- [ ] Phase 7: deploy (Vercel + Render), CI
+- [x] Phase 7: deploy + CI — GitHub Actions green on e78be03 (PG16 service,
+      full pipeline incl. Playwright). Live: frontend
+      https://gather-web-three.vercel.app (Vercel), API
+      https://gather-api-1mgq.onrender.com (Render free, Singapore).
+      Prod DB migrated + seeded (6 events) + demo admin provisioned via
+      CLI (credentials shared with the owner privately, not committed).
+      Live smoke: register/list/book/cancel/admin-login all pass.
+      Render free tier sleeps when idle — first request cold-starts.
 - [ ] Phase 8: README, ADRs, test report, final audit
 
 ## Test results / commits / blockers
