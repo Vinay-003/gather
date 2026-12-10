@@ -1,6 +1,20 @@
+import { z } from "zod";
+
+const envSchema = z.object({
+  PORT: z.coerce.number().int().positive().default(4000),
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  DATABASE_URL: z.string().min(1),
+  JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
+  JWT_ISSUER: z.string().min(1).default("gather"),
+  JWT_AUDIENCE: z.string().min(1).default("gather-web"),
+  CORS_ORIGINS: z.string().min(1),
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(5),
+  LOG_LEVEL: z.string().min(1).default("info"),
+});
+
 export interface Config {
   port: number;
-  nodeEnv: string;
+  nodeEnv: "development" | "test" | "production";
   databaseUrl: string;
   jwtSecret: string;
   jwtIssuer: string;
@@ -10,17 +24,37 @@ export interface Config {
   logLevel: string;
 }
 
-export function loadConfig(overrides: Partial<Config> = {}): Config {
+export type ConfigOverrides = { [K in keyof Config]?: Config[K] | undefined };
+
+/** Validate process env at startup. Tests pass overrides (built from a
+ *  *_test database URL) so the production env contract stays strict. */
+export function loadConfig(overrides: ConfigOverrides = {}): Config {
+  const raw: Record<string, string | undefined> = {
+    PORT: overrides.port?.toString() ?? process.env.PORT,
+    NODE_ENV: overrides.nodeEnv ?? process.env.NODE_ENV,
+    DATABASE_URL: overrides.databaseUrl ?? process.env.DATABASE_URL,
+    JWT_SECRET: overrides.jwtSecret ?? process.env.JWT_SECRET,
+    JWT_ISSUER: overrides.jwtIssuer ?? process.env.JWT_ISSUER,
+    JWT_AUDIENCE: overrides.jwtAudience ?? process.env.JWT_AUDIENCE,
+    CORS_ORIGINS: overrides.corsOrigins?.join(",") ?? process.env.CORS_ORIGINS,
+    DB_POOL_MAX: overrides.dbPoolMax?.toString() ?? process.env.DB_POOL_MAX,
+    LOG_LEVEL: overrides.logLevel ?? process.env.LOG_LEVEL,
+  };
+  const parsed = envSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+    throw new Error(`Invalid environment configuration: ${issues}`);
+  }
+  const e = parsed.data;
   return {
-    port: 4000,
-    nodeEnv: "test",
-    databaseUrl: process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL ?? "",
-    jwtSecret: "test-secret-for-local-tests-only-32bytes!",
-    jwtIssuer: "gather",
-    jwtAudience: "gather-web",
-    corsOrigins: ["http://localhost:5173"],
-    dbPoolMax: 5,
-    logLevel: "silent",
-    ...overrides,
+    port: e.PORT,
+    nodeEnv: e.NODE_ENV,
+    databaseUrl: e.DATABASE_URL,
+    jwtSecret: e.JWT_SECRET,
+    jwtIssuer: e.JWT_ISSUER,
+    jwtAudience: e.JWT_AUDIENCE,
+    corsOrigins: e.CORS_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean),
+    dbPoolMax: e.DB_POOL_MAX,
+    logLevel: e.LOG_LEVEL,
   };
 }

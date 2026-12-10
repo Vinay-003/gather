@@ -1,0 +1,45 @@
+export class AppError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: unknown;
+  readonly retryAfterSeconds?: number;
+
+  constructor(status: number, code: string, message: string, opts: { details?: unknown; retryAfterSeconds?: number } = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    if (opts.details !== undefined) this.details = opts.details;
+    if (opts.retryAfterSeconds !== undefined) this.retryAfterSeconds = opts.retryAfterSeconds;
+  }
+
+  static validation(message = "Validation failed", details?: unknown): AppError {
+    return new AppError(400, "VALIDATION_ERROR", message, details !== undefined ? { details } : {});
+  }
+  static unauthorized(message = "Authentication required"): AppError {
+    return new AppError(401, "UNAUTHORIZED", message);
+  }
+  static forbidden(message = "Forbidden"): AppError {
+    return new AppError(403, "FORBIDDEN", message);
+  }
+  static notFound(message = "Resource not found"): AppError {
+    return new AppError(404, "NOT_FOUND", message);
+  }
+  static conflict(code: string, message: string): AppError {
+    return new AppError(409, code, message);
+  }
+  static unavailable(message = "Database busy, please retry"): AppError {
+    return new AppError(503, "DB_UNAVAILABLE", message, { retryAfterSeconds: 1 });
+  }
+}
+
+export function isUniqueViolation(err: unknown, constraint?: string): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const e = err as { code?: string; constraint?: string };
+  return e.code === "23505" && (constraint === undefined || e.constraint === constraint);
+}
+
+export function isLockTimeout(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const e = err as { code?: string };
+  return e.code === "55P03"; // lock_not_available
+}

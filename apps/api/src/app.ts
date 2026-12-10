@@ -1,21 +1,87 @@
+import cors from "cors";
 import express from "express";
+import helmet from "helmet";
 import { randomUUID } from "node:crypto";
+import pino, { type Logger } from "pino";
 import type { Config } from "./config/env.js";
+import type { Pool } from "./infrastructure/db/pool.js";
+import { asyncHandler, errorMiddleware, notFoundMiddleware } from "./shared/http.js";
+import { createAuthRouter } from "./modules/auth/routes.js";
+import { createEventsRouter } from "./modules/events/routes.js";
+import { createBookingsRouter } from "./modules/bookings/routes.js";
+import { AuthService } from "./modules/auth/service.js";
+import { EventsService } from "./modules/events/service.js";
+import { BookingsService } from "./modules/bookings/service.js";
+import { AuthRepository } from "./modules/auth/repository.js";
+import { EventsRepository } from "./modules/events/repository.js";
+import { BookingsRepository } from "./modules/bookings/repository.js";
+import { createOpenApi } from "./openapi.js";
 
 export interface AppDeps {
   config: Config;
+  pool: Pool;
+  logger?: Logger;
 }
 
-export function createApp(_deps: AppDeps) {
+export function createApp(deps: AppDeps) {
+  const { config, pool } = deps;
+  const logger = deps.logger ?? pino({ level: config.logLevel === "silent" ? "silent" : config.logLevel });
+
   const app = express();
-  app.use((_req, res, next) => {
-    res.setHeader("x-request-id", randomUUID());
+  app.disable("x-powered-by");
+  app.set("trust proxy", config.nodeEnv === "production" ? 1 : false);
+  app.use(helmet());
+  app.use(
+    cors({
+      origin(origin, cb) {
+        if (!origin || config.corsOrigins.includes(origin)) cb(null, true);
+        else cb(new Error("Origin not allowed"));
+      },
+    }),
+  );
+  app.use((req, res, next) => {
+    const incoming = req.header("x-request-id");
+    req.requestId = incoming && /^[A-Za-z0-9-]{1,128}$/.test(incoming) ? incoming : randomUUID();
+    req.log = logger.child({ requestId: req.requestId });
+    res.setHeader("x-request-id", req.requestId);
     next();
   });
-  app.use((_req, res) => {
-    res.status(404).json({
-      error: { code: "NOT_FOUND", message: "Route not found", requestId: res.getHeader("x-request-id") },
-    });
+  app.use(express.json({ limit: "32kb" }));
+
+  app.get("/health/live", (_req, res) => {
+    res.json({ status: "ok" });
   });
+  app.get(
+    "/health/ready",
+    asyncHandler(async (_req, res) => {
+      try {
+        await Promise.race([
+          pool.query("SELECT 1"),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 2_000)),
+        ]);
+        res.json({ status: "ready" });
+      } catch {
+        res.status(503).json({ status: "not-ready" });
+      }
+    }),
+  );
+
+  // Composition root: repositories -> services -> routers.
+  const authRepo = new AuthRepository(pool);
+  const eventsRepo = new EventsRepository(pool);
+  const bookingsRepo = new BookingsRepository(pool);
+  const authService = new AuthService(authRepo, config, logger);
+  const eventsService = new EventsService(eventsRepo, bookingsRepo, logger);
+  const bookingsService = new BookingsService(bookingsRepo, eventsRepo, logger);
+
+  app.use("/api/auth", createAuthRouter({ authService, authRepo, config, logger }));
+  app.use("/api/events", createEventsRouter({ eventsService, bookingsService, authService, authRepo, config }));
+  app.use("/api/bookings", createBookingsRouter({ bookingsService, authService, authRepo, config }));
+
+  const openapi = createOpenApi(config);
+  app.get("/api/openapi.json", (_req, res) => res.json(openapi));
+
+  app.use(notFoundMiddleware);
+  app.use(errorMiddleware);
   return app;
 }
