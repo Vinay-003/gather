@@ -1,5 +1,5 @@
 import cors from "cors";
-import express from "express";
+import express, { type Express } from "express";
 import helmet from "helmet";
 import { randomUUID } from "node:crypto";
 import pino, { type Logger } from "pino";
@@ -23,7 +23,7 @@ export interface AppDeps {
   logger?: Logger;
 }
 
-export function createApp(deps: AppDeps) {
+export function createApp(deps: AppDeps): Express {
   const { config, pool } = deps;
   const logger = deps.logger ?? pino({ level: config.logLevel === "silent" ? "silent" : config.logLevel });
 
