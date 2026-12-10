@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import request from "supertest";
+import { makeApp, makePool } from "./helpers.js";
+import type { Pool } from "../src/infrastructure/db/pool.js";
+
+describe("OpenAPI contract", () => {
+  it("serves an OpenAPI 3.1 document covering every route", async () => {
+    const pool: Pool = makePool(2);
+    try {
+      const app = makeApp(pool);
+      const res = await request(app).get("/api/openapi.json");
+      expect(res.status).toBe(200);
+      expect(res.body.openapi).toBe("3.1.0");
+      const paths = Object.keys(res.body.paths);
+      for (const p of [
+        "/api/auth/register",
+        "/api/auth/login",
+        "/api/auth/me",
+        "/api/events",
+        "/api/events/search",
+        "/api/events/{id}",
+        "/api/admin/events",
+        "/api/events/{id}/book",
+        "/api/events/{id}/add-seats",
+        "/api/bookings/me",
+        "/api/bookings/{id}/cancel",
+      ]) {
+        expect(paths, `missing ${p}`).toContain(p);
+      }
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("serves Swagger UI at /api/docs", async () => {
+    const pool: Pool = makePool(2);
+    try {
+      const app = makeApp(pool);
+      const res = await request(app).get("/api/docs");
+      expect(res.status).toBe(200);
+      expect(res.text).toContain("swagger");
+    } finally {
+      await pool.end();
+    }
+  });
+});
