@@ -41,7 +41,13 @@ Started: 2026-12-11. Deadline: 2026-12-13 22:00 IST (per plan).
       runs. Finding recorded: clock_timestamp() must be read in a separate
       statement AFTER acquiring the lock (in-statement evaluation can
       predate the wait); transient PG errors map to 503 + Retry-After.
-- [ ] Phase 5: frontend
+- [x] Phase 5: frontend — editorial design system from 03-ui.md (paper/ink/
+      pine/lime tokens, Georgia hero, original SVG category art), auth,
+      discovery+filters, detail, booking dialog with idempotency intent,
+      history/cancel, admin CRUD. Web tests 8 passed; production build OK.
+      Unslop scan: 21/100 traces, palette config recognised; K3/SD1 hits
+      are false positives (global focus ring in styles.css; danger red
+      misread as accent).
 - [ ] Phase 6: E2E / QA / a11y / screenshots (agent-browser + Playwright)
 - [ ] Phase 7: deploy (Vercel + Render), CI
 - [ ] Phase 8: README, ADRs, test report, final audit
