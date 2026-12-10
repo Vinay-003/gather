@@ -8,7 +8,7 @@ import { rupeesToPaise } from "../shared/money.js";
 for (const candidate of [join(process.cwd(), ".env"), join(dirname(fileURLToPath(import.meta.url)), "../../../../.env")]) {
   if (existsSync(candidate)) {
     for (const line of readFileSync(candidate, "utf8").split(/\r?\n/)) {
-      const m = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
+      const m = /^([A-Za-z0-9_]+)=(.*)$/.exec(line.trim());
       if (m?.[1] && process.env[m[1]] === undefined) process.env[m[1]] = m[2] ?? "";
     }
     break;
