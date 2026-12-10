@@ -25,7 +25,9 @@ Started: 2026-12-11. Deadline: 2026-12-13 22:00 IST (per plan).
       Phase 7 or deploy via dashboard/API.
 
 ## Phases 1–8
-- [ ] Phase 1: schema, migrations, infra, health
+- [x] Phase 1: schema, migrations, infra, health (env validation, pool,
+      error envelope, request ID). Seed/admin CLIs land with their modules
+      in Phases 2–3 (they depend on those services).
 - [ ] Phase 2: auth (TDD)
 - [ ] Phase 3: events (TDD)
 - [ ] Phase 4: bookings + concurrency (TDD)
