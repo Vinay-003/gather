@@ -1,2 +1,0 @@
-
-C:\Users\jadam\projects\incubyte-agent-plan\gather>  "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\corepack\dist\corepack.js" pnpm --filter @gather/api exec node -e import('./tests/helpers.ts').catch(()=
