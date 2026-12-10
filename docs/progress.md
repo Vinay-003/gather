@@ -1,0 +1,38 @@
+# Progress
+
+Started: 2026-12-11. Deadline: 2026-12-13 22:00 IST (per plan).
+
+## Phase 0 — Inspection & scaffolding
+- [x] Read START.md, 01–05 numbered docs, assessment.pdf (PDF wins on conflict)
+- [x] Loaded skills: unslop, design-taste-frontend, frontend-design,
+      api-and-interface-design, architecture-patterns, security-and-hardening,
+      test-driven-development, accessibility-engineering, agent-browser,
+      supabase (all present under ~/.agents/skills/)
+- [x] Environment: Node v24.15.0 (spec targets 22; 24 is compatible),
+      corepack pnpm 12.28.0 available via `corepack pnpm`, git 2.54,
+      GitHub SSH authenticated as Vinay-003, Vercel CLI 68.9.0 (vinay-003),
+      Supabase CLI 3.6.0 linked to project `gather`
+      (nqcexxuvcodejszdphdk, PG 17, ap-south-1), agent-browser 0.45.0,
+      Playwright 1.66.0
+- [x] Fresh git repo in gather/, remote origin github.com/Vinay-003/gather
+- [x] .env gitignored from the first commit; DB password stays local only
+- [ ] AI history: this OpenCode session must be exported unchanged into
+      prompts/ before submission (see prompts/README.md). NOT to be faked.
+- [ ] Docker not installed locally → local compose Postgres unavailable;
+      tests use embedded real PostgreSQL (CI uses a Postgres service).
+      Recorded as a deviation with rationale.
+- [ ] Render CLI not on PATH (config exists in ~/.render). Install during
+      Phase 7 or deploy via dashboard/API.
+
+## Phases 1–8
+- [ ] Phase 1: schema, migrations, infra, health
+- [ ] Phase 2: auth (TDD)
+- [ ] Phase 3: events (TDD)
+- [ ] Phase 4: bookings + concurrency (TDD)
+- [ ] Phase 5: frontend
+- [ ] Phase 6: E2E / QA / a11y / screenshots (agent-browser + Playwright)
+- [ ] Phase 7: deploy (Vercel + Render), CI
+- [ ] Phase 8: README, ADRs, test report, final audit
+
+## Test results / commits / blockers
+Recorded per phase in docs/testing/tdd-log.md.
