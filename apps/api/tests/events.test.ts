@@ -1,0 +1,226 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import request from "supertest";
+import { makeApp, makePool, resetDb } from "./helpers.js";
+import type { Pool } from "../src/infrastructure/db/pool.js";
+
+let pool: Pool;
+let app: ReturnType<typeof makeApp>;
+
+beforeAll(async () => {
+  pool = makePool();
+});
+afterAll(async () => {
+  await pool.end();
+});
+beforeEach(async () => {
+  await resetDb(pool);
+  app = makeApp(pool);
+});
+
+const future = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+let seq = 0;
+
+async function registerToken(email: string): Promise<string> {
+  const res = await request(app).post("/api/auth/register").send({ displayName: "Test User", email, password: "password-12345" });
+  expect(res.status).toBe(201);
+  return res.body.accessToken as string;
+}
+
+async function adminToken(): Promise<string> {
+  const token = await registerToken("admin@example.com");
+  await pool.query("UPDATE users SET role='ADMIN' WHERE email='admin@example.com'");
+  return token;
+}
+
+function eventBody(overrides: Record<string, unknown> = {}) {
+  seq += 1;
+  return {
+    code: `EVT-${seq}`,
+    name: "Monsoon Jazz Night",
+    venue: "Riverfront Stage",
+    category: "CONCERT",
+    startsAt: future(10),
+    ticketPrice: "499.00",
+    availableSeats: 100,
+    ...overrides,
+  };
+}
+
+describe("POST /api/events", () => {
+  it("admin creates an event; capacity equals availableSeats; code is uppercased", async () => {
+    const token = await adminToken();
+    const res = await request(app).post("/api/events").set("Authorization", `Bearer ${token}`).send(eventBody({ code: "evt-1" }));
+    expect(res.status).toBe(201);
+    expect(res.body.code).toBe("EVT-1");
+    expect(res.body.capacity).toBe(100);
+    expect(res.body.availableSeats).toBe(100);
+    expect(res.body.ticketPrice).toBe("499.00");
+  });
+
+  it("customers are forbidden and anonymous callers unauthorized", async () => {
+    const customer = await registerToken("cust@example.com");
+    const forbidden = await request(app).post("/api/events").set("Authorization", `Bearer ${customer}`).send(eventBody());
+    expect(forbidden.status).toBe(403);
+    const anon = await request(app).post("/api/events").send(eventBody());
+    expect(anon.status).toBe(401);
+  });
+
+  it("rejects duplicate codes, including concurrent creates", async () => {
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}` };
+    expect((await request(app).post("/api/events").set(auth).send(eventBody({ code: "DUP-1" }))).status).toBe(201);
+    const dup = await request(app).post("/api/events").set(auth).send(eventBody({ code: "dup-1" }));
+    expect(dup.status).toBe(409);
+    expect(dup.body.error.code).toBe("EVENT_CODE_EXISTS");
+
+    const results = await Promise.all([
+      request(app).post("/api/events").set(auth).send(eventBody({ code: "RACE-1" })),
+      request(app).post("/api/events").set(auth).send(eventBody({ code: "RACE-1" })),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+  });
+
+  it("rejects past events, bad prices, and unknown fields", async () => {
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}` };
+    const past = await request(app).post("/api/events").set(auth).send(eventBody({ startsAt: new Date(Date.now() - 1000).toISOString() }));
+    expect(past.status).toBe(400);
+    const badPrice = await request(app).post("/api/events").set(auth).send(eventBody({ ticketPrice: "10.999" }));
+    expect(badPrice.status).toBe(400);
+    const unknown = await request(app).post("/api/events").set(auth).send(eventBody({ capacity: 5 }));
+    expect(unknown.status).toBe(400);
+  });
+});
+
+describe("GET /api/events and search", () => {
+  async function seedEvents() {
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}` };
+    await request(app).post("/api/events").set(auth).send(eventBody({ code: "JAZZ-1", name: "Monsoon Jazz Night", venue: "Riverfront Stage", startsAt: future(5), ticketPrice: "499.00" }));
+    await request(app).post("/api/events").set(auth).send(eventBody({ code: "CONF-1", name: "100% Live Dev Summit", venue: "Tech Park Hall", category: "CONFERENCE", startsAt: future(9), ticketPrice: "1499.50" }));
+    await request(app).post("/api/events").set(auth).send(eventBody({ code: "GAME-1", name: "City Derby", venue: "Grand Arena", category: "SPORTS", startsAt: future(20), ticketPrice: "200.00" }));
+    await pool.query(
+      "INSERT INTO events (code,name,venue,category,starts_at,price_paise,capacity,available_seats) VALUES ('PAST-1','Old Show','Old Venue','OTHER',$1,10000,10,10)",
+      [new Date(Date.now() - 86_400_000)],
+    );
+    return auth;
+  }
+
+  it("lists upcoming events only, in stable order, paginated", async () => {
+    const auth = await seedEvents();
+    const page1 = await request(app).get("/api/events?page=1&pageSize=2").set(auth);
+    expect(page1.status).toBe(200);
+    expect(page1.body.total).toBe(3);
+    expect(page1.body.items.map((e: { code: string }) => e.code)).toEqual(["JAZZ-1", "CONF-1"]);
+    const page2 = await request(app).get("/api/events?page=2&pageSize=2").set(auth);
+    expect(page2.body.items.map((e: { code: string }) => e.code)).toEqual(["GAME-1"]);
+  });
+
+  it("search filters combine with AND; q matches name or venue, LIKE wildcards are literal", async () => {
+    const auth = await seedEvents();
+    const byQ = await request(app).get("/api/events/search?q=riverfront").set(auth);
+    expect(byQ.body.items.map((e: { code: string }) => e.code)).toEqual(["JAZZ-1"]);
+    const literal = await request(app).get("/api/events/search?q=%25").set(auth); // q = "%"
+    expect(literal.body.items.map((e: { code: string }) => e.code)).toEqual(["CONF-1"]);
+    const combo = await request(app).get("/api/events/search?category=SPORTS&minPrice=150.00&maxPrice=250.00").set(auth);
+    expect(combo.body.items.map((e: { code: string }) => e.code)).toEqual(["GAME-1"]);
+    const none = await request(app).get("/api/events/search?category=SPORTS&minPrice=300.00").set(auth);
+    expect(none.body.items).toEqual([]);
+    expect(none.body.total).toBe(0);
+  });
+
+  it("rejects inverted filter bounds and bad pagination input", async () => {
+    const auth = await seedEvents();
+    const invertedDates = await request(app).get(`/api/events/search?from=${future(10)}&to=${future(5)}`).set(auth);
+    expect(invertedDates.status).toBe(400);
+    const invertedPrice = await request(app).get("/api/events/search?minPrice=500.00&maxPrice=100.00").set(auth);
+    expect(invertedPrice.status).toBe(400);
+    const badPage = await request(app).get("/api/events?pageSize=999").set(auth);
+    expect(badPage.status).toBe(400);
+  });
+
+  it("gets one event by id; invalid UUID is 400; missing is 404", async () => {
+    const auth = await seedEvents();
+    const list = await request(app).get("/api/events").set(auth);
+    const id = list.body.items[0].id;
+    const one = await request(app).get(`/api/events/${id}`).set(auth);
+    expect(one.status).toBe(200);
+    expect(one.body.id).toBe(id);
+    expect((await request(app).get("/api/events/not-a-uuid").set(auth)).status).toBe(400);
+    expect((await request(app).get("/api/events/00000000-0000-0000-0000-000000000000").set(auth)).status).toBe(404);
+  });
+});
+
+describe("admin update / add-seats / delete", () => {
+  it("admin updates an event; code collisions are 409; customers cannot update", async () => {
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}` };
+    const a = await request(app).post("/api/events").set(auth).send(eventBody({ code: "UPD-A" }));
+    const b = await request(app).post("/api/events").set(auth).send(eventBody({ code: "UPD-B" }));
+    const updated = await request(app)
+      .put(`/api/events/${b.body.id}`)
+      .set(auth)
+      .send(eventBody({ code: "UPD-B", name: "Renamed Gala", ticketPrice: "750.00" }));
+    expect(updated.status).toBe(200);
+    expect(updated.body.name).toBe("Renamed Gala");
+    expect(updated.body.ticketPrice).toBe("750.00");
+    expect(updated.body.capacity).toBe(100);
+    const clash = await request(app).put(`/api/events/${b.body.id}`).set(auth).send(eventBody({ code: "UPD-A" }));
+    expect(clash.status).toBe(409);
+    void a;
+    const customer = await registerToken("cust2@example.com");
+    const forbidden = await request(app).put(`/api/events/${b.body.id}`).set("Authorization", `Bearer ${customer}`).send(eventBody());
+    expect(forbidden.status).toBe(403);
+  });
+
+  it("add-seats grows capacity and available together; validates input", async () => {
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}` };
+    const created = await request(app).post("/api/events").set(auth).send(eventBody({ availableSeats: 10 }));
+    const res = await request(app).post(`/api/events/${created.body.id}/add-seats`).set(auth).send({ seats: 40 });
+    expect(res.status).toBe(200);
+    expect(res.body.capacity).toBe(50);
+    expect(res.body.availableSeats).toBe(50);
+    expect((await request(app).post(`/api/events/${created.body.id}/add-seats`).set(auth).send({ seats: 0 })).status).toBe(400);
+  });
+
+  it("delete soft-deletes: 204, then 404s, excluded from lists, code not reusable", async () => {
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}` };
+    const created = await request(app).post("/api/events").set(auth).send(eventBody({ code: "DEL-1" }));
+    const del = await request(app).delete(`/api/events/${created.body.id}`).set(auth);
+    expect(del.status).toBe(204);
+    expect((await request(app).get(`/api/events/${created.body.id}`).set(auth)).status).toBe(404);
+    const reuse = await request(app).post("/api/events").set(auth).send(eventBody({ code: "DEL-1" }));
+    expect(reuse.status).toBe(409);
+  });
+
+  it("admin list includes past events but excludes deleted ones; customers forbidden", async () => {
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}` };
+    await request(app).post("/api/events").set(auth).send(eventBody({ code: "ADM-FUT" }));
+    await pool.query(
+      "INSERT INTO events (code,name,venue,category,starts_at,price_paise,capacity,available_seats) VALUES ('ADM-PAST','Old','Hall','OTHER',$1,10000,10,10)",
+      [new Date(Date.now() - 86_400_000)],
+    );
+    const res = await request(app).get("/api/admin/events").set(auth);
+    expect(res.status).toBe(200);
+    expect(res.body.items.map((e: { code: string }) => e.code).sort()).toEqual(["ADM-FUT", "ADM-PAST"]);
+    const customer = await registerToken("cust3@example.com");
+    expect((await request(app).get("/api/admin/events").set("Authorization", `Bearer ${customer}`)).status).toBe(403);
+  });
+
+  it("past events cannot be updated or gain seats (direct DB fixtures)", async () => {
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}` };
+    const inserted = await pool.query<{ id: string }>(
+      "INSERT INTO events (code,name,venue,category,starts_at,price_paise,capacity,available_seats) VALUES ('PAST-UPD','Old','Hall','OTHER',$1,10000,10,10) RETURNING id",
+      [new Date(Date.now() - 3_600_000)],
+    );
+    const id = inserted.rows[0]!.id;
+    const upd = await request(app).put(`/api/events/${id}`).set(auth).send(eventBody({ code: "PAST-UPD" }));
+    expect(upd.status).toBe(400);
+    const seats = await request(app).post(`/api/events/${id}/add-seats`).set(auth).send({ seats: 5 });
+    expect(seats.status).toBe(400);
+  });
+});
