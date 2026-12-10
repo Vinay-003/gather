@@ -2,11 +2,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
-import { makeApp, makePool, resetDb } from "./helpers.js";
+import { makeApp, makePool, resetDb, TEST_JWT_SECRET } from "./helpers.js";
 import type { Pool } from "../src/infrastructure/db/pool.js";
 import { BookingsRepository } from "../src/modules/bookings/repository.js";
 
-const SECRET = "test-secret-for-local-tests-only-32bytes!";
+const SECRET = TEST_JWT_SECRET;
 const DUMMY_HASH = "$argon2id$v=19$m=19456,t=2,p=1$RohZvMR3tKlsk1siSlB6cA$uOPjg0edIs6eZo+NSUcuKURk/RRE1b8mncS8ztsIO3c";
 
 let pool: Pool;
