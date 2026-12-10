@@ -7,8 +7,8 @@
   "engines": { "node": ">=22" },
   "pnpm": { "onlyBuiltDependencies": ["argon2", "esbuild"] },
   "scripts": {
-    "typecheck": "pnpm --filter @gather/contracts build && pnpm -r run typecheck",
-    "test": "pnpm -r run test",
-    "build": "pnpm -r run build"
+    "typecheck": "corepack pnpm --filter @gather/contracts build && corepack pnpm -r run typecheck",
+    "test": "corepack pnpm -r run test",
+    "build": "corepack pnpm -r run build"
   }
 }
