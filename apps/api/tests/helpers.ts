@@ -73,7 +73,7 @@ function databaseNameFromPool(pool: Pool): string {
   return opts?.database ?? testDatabaseUrl();
 }
 
-export function makeApp(pool: Pool) {
+export function makeApp(pool: Pool): ReturnType<typeof createApp> {
   const config = loadConfig({
     nodeEnv: "test",
     databaseUrl: testDatabaseUrl(),
