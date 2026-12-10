@@ -60,7 +60,13 @@ Started: 2026-12-11. Deadline: 2026-12-13 22:00 IST (per plan).
       CLI (credentials shared with the owner privately, not committed).
       Live smoke: register/list/book/cancel/admin-login all pass.
       Render free tier sleeps when idle — first request cold-starts.
-- [ ] Phase 8: README, ADRs, test report, final audit
+- [x] Phase 8: README, ADRs (001–007), architecture docs, interview notes,
+      test report. Final audit: clean-clone install/build/tests verified;
+      secret scan clean (DB password absent from git history, .env never
+      tracked); git bundle created and verified. OPEN (human): export the
+      two AI sessions into prompts/ (CLI cannot see the desktop session —
+      see prompts/README.md); review code before interview; decide
+      public-repo submission vs bundle upload.
 
 ## Test results / commits / blockers
 Recorded per phase in docs/testing/tdd-log.md.
