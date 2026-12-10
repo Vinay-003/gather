@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import jwt from "jsonwebtoken";
-import { makeApp, makePool, resetDb } from "./helpers.js";
+import { makeApp, makePool, resetDb, TEST_JWT_SECRET } from "./helpers.js";
 import type { Pool } from "../src/infrastructure/db/pool.js";
 
 let pool: Pool;
 let app: ReturnType<typeof makeApp>;
 
-const SECRET = "test-secret-for-local-tests-only-32bytes!";
+const SECRET = TEST_JWT_SECRET;
 
 beforeAll(async () => {
   pool = makePool();

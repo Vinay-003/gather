@@ -73,11 +73,14 @@ function databaseNameFromPool(pool: Pool): string {
   return opts?.database ?? testDatabaseUrl();
 }
 
+/** Canonical secret for the test harness; tests mint tokens with this. */
+export const TEST_JWT_SECRET = "test-secret-for-local-tests-only-32bytes!";
+
 export function makeApp(pool: Pool): ReturnType<typeof createApp> {
   const config = loadConfig({
     nodeEnv: "test",
     databaseUrl: testDatabaseUrl(),
-    jwtSecret: process.env.JWT_SECRET ?? "test-secret-for-local-tests-only-32bytes!",
+    jwtSecret: TEST_JWT_SECRET,
     jwtIssuer: "gather",
     jwtAudience: "gather-web",
     corsOrigins: ["http://localhost:5173"],
