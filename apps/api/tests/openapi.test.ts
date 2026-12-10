@@ -36,7 +36,7 @@ describe("OpenAPI contract", () => {
     const pool: Pool = makePool(2);
     try {
       const app = makeApp(pool);
-      const res = await request(app).get("/api/docs");
+      const res = await request(app).get("/api/docs/");
       expect(res.status).toBe(200);
       expect(res.text).toContain("swagger");
     } finally {
