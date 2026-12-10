@@ -75,7 +75,7 @@ export function createApp(deps: AppDeps): Express {
   const bookingsService = new BookingsService(bookingsRepo, eventsRepo, logger);
 
   app.use("/api/auth", createAuthRouter({ authService, authRepo, config, logger }));
-  app.use("/api/events", createEventsRouter({ eventsService, bookingsService, authService, authRepo, config }));
+  app.use("/api", createEventsRouter({ eventsService, bookingsService, authService, authRepo, config }));
   app.use("/api/bookings", createBookingsRouter({ bookingsService, authService, authRepo, config }));
 
   const openapi = createOpenApi(config);
