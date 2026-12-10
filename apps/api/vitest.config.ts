@@ -7,5 +7,6 @@ export default defineConfig({
     hookTimeout: 60_000,
     sequence: { concurrent: false },
     fileParallelism: false,
+    maxWorkers: 1,
   },
 });

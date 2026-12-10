@@ -28,9 +28,8 @@ export async function withTransaction<T>(
 ): Promise<T> {
   const client = await pool.connect();
   try {
-    await client.query("BEGIN");
-    await client.query("SET LOCAL lock_timeout = '3s'");
-    await client.query("SET LOCAL statement_timeout = '8s'");
+    // One round trip: begin + transaction-local timeouts (literal SQL only).
+    await client.query("BEGIN; SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '8s'");
     const result = await work(client);
     await client.query("COMMIT");
     return result;

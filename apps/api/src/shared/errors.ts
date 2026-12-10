@@ -43,3 +43,13 @@ export function isLockTimeout(err: unknown): boolean {
   const e = err as { code?: string };
   return e.code === "55P03"; // lock_not_available
 }
+
+/** Transient DB conditions clients may retry: lock wait (55P03),
+ *  statement timeout (57014), too many connections (53300), and local
+ *  pool-acquisition timeouts from node-postgres. */
+export function isTransientDbError(err: unknown): boolean {
+  if (err instanceof Error && /timeout expired/i.test(err.message)) return true;
+  if (typeof err !== "object" || err === null) return false;
+  const e = err as { code?: string };
+  return e.code === "55P03" || e.code === "57014" || e.code === "53300";
+}

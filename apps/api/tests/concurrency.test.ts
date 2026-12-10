@@ -15,8 +15,9 @@ let appA: ReturnType<typeof makeApp>;
 let appB: ReturnType<typeof makeApp>;
 
 beforeAll(async () => {
-  pool = makePool(10);
-  poolB = makePool(10);
+  // Spec: pool max 5 per instance initially (two app instances here).
+  pool = makePool(5);
+  poolB = makePool(5);
 });
 afterAll(async () => {
   await pool.end();
@@ -77,19 +78,40 @@ async function invariant(eventId: string): Promise<{ available: number; capacity
   return { available: e.rows[0]!.available_seats, capacity: e.rows[0]!.capacity, confirmed: Number(b.rows[0]!.confirmed) };
 }
 
-const book = (app: ReturnType<typeof makeApp>, userId: string, eventId: string, tickets = 1, key?: string) => {
+const bookOnce = (app: ReturnType<typeof makeApp>, userId: string, eventId: string, tickets = 1, key?: string) => {
   let req = request(app).post(`/api/events/${eventId}/book`).set("Authorization", `Bearer ${tokenFor(userId)}`);
   if (key) req = req.set("Idempotency-Key", key);
   return req.send({ tickets });
+};
+
+/** Client-style bounded retry on 503 (lock-wait timeout). The spec's
+ *  contract: 503 + Retry-After, client refreshes and retries explicitly;
+ *  with an idempotency key the retry is safe. */
+const book = async (
+  app: ReturnType<typeof makeApp>,
+  userId: string,
+  eventId: string,
+  tickets = 1,
+  key?: string,
+  retries = 0,
+) => {
+  let res = await bookOnce(app, userId, eventId, tickets, key);
+  for (let attempt = 0; res.status === 503 && attempt < retries; attempt++) {
+    await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+    res = await bookOnce(app, userId, eventId, tickets, key);
+  }
+  return res;
 };
 
 describe("concurrency (real PostgreSQL, independent connections)", () => {
   it("20 buyers race for 10 seats: exactly 10 succeed, invariant holds", async () => {
     const eventId = await makeEvent({ availableSeats: 10 });
     const users = await Promise.all(Array.from({ length: 20 }, (_, i) => makeUser(`racer${i}@example.com`)));
-    const results = await Promise.all(users.map((u, i) => book(i % 2 ? appB : appA, u, eventId)));
+    const results = await Promise.all(users.map((u, i) => book(i % 2 ? appB : appA, u, eventId, 1, undefined, 6)));
     const ok = results.filter((r) => r.status === 201);
     const conflicts = results.filter((r) => r.status === 409);
+    const distribution = results.reduce<Record<number, number>>((m, r) => ({ ...m, [r.status]: (m[r.status] ?? 0) + 1 }), {});
+    expect(distribution, JSON.stringify(distribution)).toEqual({ 201: 10, 409: 10 });
     expect(ok).toHaveLength(10);
     expect(conflicts).toHaveLength(10);
     const inv = await invariant(eventId);
@@ -212,7 +234,10 @@ describe("concurrency (real PostgreSQL, independent connections)", () => {
   });
 
   it("booking blocked on the event lock past start time rejects after release (DB clock)", async () => {
-    const startsAt = new Date(Date.now() + 2_200);
+    // Anchor to the DATABASE clock (the authority for the cutoff), not the
+    // local JS clock — the two can differ by a second across machines.
+    const dbClock = await pool.query<{ now: Date }>("SELECT clock_timestamp() AS now");
+    const startsAt = new Date(dbClock.rows[0]!.now.getTime() + 1_800);
     const eventId = await makeEvent({ availableSeats: 5, startsAt });
     const user = await makeUser("slowlock@example.com");
     const client = await pool.connect();

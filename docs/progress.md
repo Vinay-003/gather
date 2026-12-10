@@ -33,7 +33,14 @@ Started: 2026-12-11. Deadline: 2026-12-13 22:00 IST (per plan).
       verified against gather_test (create + idempotent re-run).
 - [x] Phase 3: events (TDD) — CRUD/search/pagination/soft-delete/add-seats,
       seed CLI verified idempotent on gather_test (6 fictional events).
-- [ ] Phase 4: bookings + concurrency (TDD)
+- [x] Phase 4: bookings + concurrency (TDD) — row-lock transactions,
+      idempotency, price snapshots, cancel; 9 real-PostgreSQL race tests
+      pass (oversell 20v10, last seat, double-cancel, idempotency storm,
+      add-seats mix, price/delete races, injected-failure rollback,
+      lock-held-past-cutoff). Full API suite: 48 tests green, 3 consecutive
+      runs. Finding recorded: clock_timestamp() must be read in a separate
+      statement AFTER acquiring the lock (in-statement evaluation can
+      predate the wait); transient PG errors map to 503 + Retry-After.
 - [ ] Phase 5: frontend
 - [ ] Phase 6: E2E / QA / a11y / screenshots (agent-browser + Playwright)
 - [ ] Phase 7: deploy (Vercel + Render), CI
