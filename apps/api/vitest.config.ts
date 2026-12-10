@@ -8,5 +8,10 @@ export default defineConfig({
     sequence: { concurrent: false },
     fileParallelism: false,
     maxWorkers: 1,
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "json-summary"],
+      reportsDirectory: "./coverage",
+    },
   },
 });
