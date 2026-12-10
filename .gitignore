@@ -16,3 +16,6 @@ supabase/.temp/
 apps/web/dist/
 apps/api/dist/
 packages/contracts/dist/
+
+.vercel
+.env*

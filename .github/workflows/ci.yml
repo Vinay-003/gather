@@ -39,6 +39,8 @@ jobs:
           cache: pnpm
       - name: Install (frozen lockfile)
         run: pnpm install --frozen-lockfile
+      - name: Build contracts (types consumed by api/web typecheck)
+        run: pnpm --filter @gather/contracts build
       - name: Typecheck
         run: pnpm -r run typecheck
       - name: Build workspace
