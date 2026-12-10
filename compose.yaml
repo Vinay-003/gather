@@ -1,0 +1,14 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: gather
+      POSTGRES_PASSWORD: gather
+      POSTGRES_DB: gather
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gather"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
