@@ -25,3 +25,24 @@ Actual commands and observed results, recorded as work happens.
   `fileParallelism: false` — parallel files shared one test DB and
   interfered; one worker IPC flake observed and did not recur on re-run).
 - Seed CLI: 6 events inserted on first run, 0 on re-run (idempotent).
+
+## Phase 4 — bookings & concurrency (RED → GREEN)
+- RED: bookings+concurrency tests failed against empty routes (404s).
+- GREEN iterations (real bugs found by tests):
+  1. Router mount double-path (`/api/bookings/bookings/me`) → mount at /api.
+  2. 20-buyer race produced 500s: pooler session limits + statement
+     timeouts were unmapped. Transient PG errors (55P03/57014/53300,
+     pool-acquire timeout) now map to 503 + Retry-After; spec pool max 5
+     per instance used in race tests; client-style bounded 503 retry.
+  3. Lock-past-cutoff test initially flaky: `clock_timestamp()` inside the
+     locking SELECT can be evaluated before the lock wait ends, and the
+     local JS clock differed from the DB clock by ~0.8s. Kept the separate
+     post-lock DB-clock read (spec algorithm) and anchored the test to the
+     DB clock.
+  4. Vitest fork workers intermittently died at teardown on Windows
+     (ERR_IPC_CHANNEL_CLOSED after all tests passed); threads pool crashed
+     natively with argon2. `maxWorkers: 1` fixed it: 3 consecutive full
+     suite runs exit 0.
+- Final: full API suite 48 tests passed (health 3, auth 10, events 13,
+  money 3, bookings 10, concurrency 9), repeated 3x green. Concurrency
+  cases also passed standalone multiple times.

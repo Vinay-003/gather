@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import type { Logger } from "pino";
 import { ZodError } from "zod";
-import { AppError, isLockTimeout } from "./errors.js";
+import { AppError, isTransientDbError } from "./errors.js";
 
 declare global {
   namespace Express {
@@ -22,8 +22,9 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, _next
     appError = AppError.validation("Validation failed", err.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
   } else if (err instanceof SyntaxError && "body" in err) {
     appError = AppError.validation("Malformed JSON body");
-  } else if (isLockTimeout(err)) {
-    appError = AppError.unavailable("Database is busy (lock wait timeout), please retry");
+  } else if (isTransientDbError(err)) {
+    appError = AppError.unavailable("Database is busy, please retry");
+    req.log?.warn({ err, requestId }, "transient database error mapped to 503");
   } else {
     appError = new AppError(500, "INTERNAL_ERROR", "Unexpected server error");
   }

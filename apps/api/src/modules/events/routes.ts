@@ -1,11 +1,14 @@
 import { Router } from "express";
 import {
   addSeatsSchema,
+  bookTicketsSchema,
   createEventSchema,
   paginationQuerySchema,
   searchEventsQuerySchema,
   updateEventSchema,
+  uuidSchema,
 } from "@gather/contracts";
+import { AppError } from "../../shared/errors.js";
 import { asyncHandler } from "../../shared/http.js";
 import { authenticate, requireRole } from "../../shared/auth.js";
 import { parseBody, parseQuery, parseUuidParam } from "../../shared/validate.js";
@@ -26,7 +29,7 @@ export interface EventsRouterDeps {
 
 export function createEventsRouter(deps: EventsRouterDeps): Router {
   const router = Router();
-  const { eventsService, authRepo, config } = deps;
+  const { eventsService, bookingsService, authRepo, config } = deps;
   const auth = authenticate(config, authRepo);
   const adminOnly = requireRole("ADMIN");
 
@@ -99,6 +102,25 @@ export function createEventsRouter(deps: EventsRouterDeps): Router {
       const id = parseUuidParam(req.params.id);
       await eventsService.deleteEvent(id);
       res.status(204).send();
+    }),
+  );
+
+  router.post(
+    "/events/:id/book",
+    auth,
+    asyncHandler(async (req, res) => {
+      if (!req.user) throw AppError.unauthorized();
+      const id = parseUuidParam(req.params.id);
+      const { tickets } = parseBody(bookTicketsSchema, req.body);
+      const rawKey = req.header("idempotency-key");
+      let idempotencyKey: string | null = null;
+      if (rawKey !== undefined) {
+        const parsed = uuidSchema.safeParse(rawKey);
+        if (!parsed.success) throw AppError.validation("Idempotency-Key must be a UUID");
+        idempotencyKey = parsed.data;
+      }
+      const outcome = await bookingsService.book(req.user.id, id, tickets, idempotencyKey);
+      res.status(outcome.replay ? 200 : 201).json(outcome.booking);
     }),
   );
 

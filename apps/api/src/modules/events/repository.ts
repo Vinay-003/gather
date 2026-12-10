@@ -165,6 +165,22 @@ export class EventsRepository {
     return mapEventRow(r.rows[0]!);
   }
 
+  /** Guarded decrement: only rows still future with enough seats move.
+   *  Returns the updated row, or null when the guard rejected the write. */
+  async decrementIfAvailable(client: PoolClient, id: string, tickets: number): Promise<EventRecord | null> {
+    const r = await client.query<EventRow>(
+      `UPDATE events SET available_seats = available_seats - $2, updated_at = clock_timestamp()
+       WHERE id = $1 AND available_seats >= $2 AND starts_at > clock_timestamp() AND deleted_at IS NULL
+       RETURNING ${COLUMNS}`,
+      [id, tickets],
+    );
+    return r.rows[0] ? mapEventRow(r.rows[0]) : null;
+  }
+
+  async incrementSeats(client: PoolClient, id: string, tickets: number): Promise<void> {
+    await client.query("UPDATE events SET available_seats = available_seats + $2, updated_at = clock_timestamp() WHERE id = $1", [id, tickets]);
+  }
+
   async softDelete(client: PoolClient, id: string): Promise<void> {
     await client.query("UPDATE events SET deleted_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = $1", [id]);
   }
