@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createPool } from "../infrastructure/db/pool.js";
+import { randomUUID } from "node:crypto";
+import { hash } from "argon2";
+import { createPool, withTransaction } from "../infrastructure/db/pool.js";
 import { runMigrations } from "../infrastructure/db/migrate.js";
 import { rupeesToPaise } from "../shared/money.js";
 
@@ -47,16 +49,44 @@ const SEED_EVENTS: SeedEvent[] = [
 ];
 
 const pool = createPool(databaseUrl, 2);
-await runMigrations(pool);
-let inserted = 0;
-for (const e of SEED_EVENTS) {
-  const startsAt = new Date(Date.now() + e.daysFromNow * 86_400_000);
-  const r = await pool.query(
-    `INSERT INTO events (code,name,venue,category,starts_at,price_paise,capacity,available_seats,description)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (code) DO NOTHING`,
-    [e.code, e.name, e.venue, e.category, startsAt, rupeesToPaise(e.price).toString(), e.capacity, e.availableSeats, e.description],
-  );
-  inserted += r.rowCount ?? 0;
+try {
+  await runMigrations(pool);
+  const email = "seed-inventory@gather.invalid";
+  // This ledger owner has no known password and cannot be used by a demo visitor.
+  const passwordHash = await hash(randomUUID());
+  const inserted = await withTransaction(pool, async (client) => {
+    let count = 0;
+    let ledgerOwner: string | undefined;
+    for (const e of SEED_EVENTS) {
+      const startsAt = new Date(Date.now() + e.daysFromNow * 86_400_000);
+      const price = rupeesToPaise(e.price);
+      const result = await client.query<{ id: string }>(
+        `INSERT INTO events (code,name,venue,category,starts_at,price_paise,capacity,available_seats,description)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (code) DO NOTHING RETURNING id`,
+        [e.code, e.name, e.venue, e.category, startsAt, price.toString(), e.capacity, e.availableSeats, e.description],
+      );
+      const eventId = result.rows[0]?.id;
+      if (!eventId) continue;
+      count++;
+      const reserved = e.capacity - e.availableSeats;
+      if (reserved === 0) continue;
+      if (!ledgerOwner) {
+        await client.query(
+          "INSERT INTO users (email, display_name, password_hash) VALUES ($1, 'Demo inventory', $2) ON CONFLICT (email) DO NOTHING",
+          [email, passwordHash],
+        );
+        const owner = await client.query<{ id: string }>("SELECT id FROM users WHERE email=$1", [email]);
+        ledgerOwner = owner.rows[0]!.id;
+      }
+      await client.query(
+        `INSERT INTO bookings (user_id,event_id,tickets,unit_price_paise,total_price_paise,booked_at)
+         VALUES ($1,$2,$3,$4,$5,clock_timestamp())`,
+        [ledgerOwner, eventId, reserved, price.toString(), (price * BigInt(reserved)).toString()],
+      );
+    }
+    return count;
+  });
+  console.log(`Seed complete: ${inserted} event(s) inserted, ${SEED_EVENTS.length - inserted} already present`);
+} finally {
+  await pool.end();
 }
-console.log(`Seed complete: ${inserted} event(s) inserted, ${SEED_EVENTS.length - inserted} already present`);
-await pool.end();
