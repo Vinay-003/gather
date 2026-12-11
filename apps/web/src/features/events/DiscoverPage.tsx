@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
@@ -33,25 +33,42 @@ export function DiscoverPage() {
   const pageSize = 12;
 
   const [searchText, setSearchText] = useState(q);
-  useEffect(() => setSearchText(q), [q]);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestSetParams = useRef(setParams);
   useEffect(() => {
-    if (searchText === q) return;
-    const t = setTimeout(() => update({ q: searchText, page: "1" }), 300);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchText]);
+    latestSetParams.current = setParams;
+  }, [setParams]);
+  useEffect(() => {
+    if (searchTimer.current === null) setSearchText(q);
+  }, [q]);
+  useEffect(
+    () => () => {
+      if (searchTimer.current !== null) clearTimeout(searchTimer.current);
+    },
+    [],
+  );
 
   const update = (patch: Record<string, string>) => {
-    const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === "" || (v === "1" && k === "page")) {
-        if (k === "page" && v === "1") next.delete(k);
-        else next.delete(k);
-      } else {
-        next.set(k, v);
-      }
-    }
-    setParams(next, { replace: true });
+    latestSetParams.current(
+      (current) => {
+        const next = new URLSearchParams(current);
+        for (const [key, value] of Object.entries(patch)) {
+          if (!value || (key === "page" && value === "1")) next.delete(key);
+          else next.set(key, value);
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const changeSearch = (value: string) => {
+    setSearchText(value);
+    if (searchTimer.current !== null) clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => {
+      searchTimer.current = null;
+      update({ q: value, page: "1" });
+    }, 300);
   };
 
   const queryParams = useMemo(
@@ -78,6 +95,8 @@ export function DiscoverPage() {
   const totalPages = data ? Math.max(1, Math.ceil(data.total / pageSize)) : 1;
 
   const clearAll = () => {
+    if (searchTimer.current !== null) clearTimeout(searchTimer.current);
+    searchTimer.current = null;
     setSearchText("");
     setParams({}, { replace: true });
   };
@@ -103,7 +122,7 @@ export function DiscoverPage() {
           <Input
             id="event-search"
             value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
+            onChange={(e) => changeSearch(e.target.value)}
             placeholder="Search by event name or venue"
             className="pl-11"
           />
