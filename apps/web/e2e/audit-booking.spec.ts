@@ -333,8 +333,8 @@ test("search filters combine, pagination resets, and the sold-out action remains
   await page.getByLabel(/min price/i).fill("0");
   await expect(page.getByLabel(/max price/i)).toHaveValue("33.44");
   await expect(page.getByLabel(/min price/i)).toHaveValue("0");
-  await expect(page).toHaveURL((url) =>
-    url.searchParams.get("maxPrice") === "33.44" && url.searchParams.get("minPrice") === "0",
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("maxPrice") === "33.44" && url.searchParams.get("minPrice") === "0",
   );
   await expect(page.getByText("No events match those filters")).toBeVisible();
   await page.getByRole("button", { name: "Clear all filters" }).first().click();
