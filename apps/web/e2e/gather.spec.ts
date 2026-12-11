@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { isoToLocalInput } from "../src/lib/format.js";
+import { findAdminRow } from "./admin-table.js";
 
 async function shot(page: Page, name: string) {
   await page.screenshot({ path: test.info().outputPath(name), fullPage: false });
@@ -67,6 +69,10 @@ test("admin journey: sign in, create event via form, add seats", async ({ page }
   await shot(page, "admin-list-1440.png");
 
   await page.getByRole("link", { name: "New event" }).click();
+  await shot(page, "event-create.png");
+  expect(
+    (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations,
+  ).toHaveLength(0);
   const code = `E2E-${stamp}`;
   await page.getByLabel("Event code").fill(code);
   await page.getByLabel("Category").selectOption("SPORTS");
@@ -81,10 +87,10 @@ test("admin journey: sign in, create event via form, add seats", async ({ page }
   await page.getByLabel("Available seats").fill("10");
   await page.getByRole("button", { name: "Create event" }).click();
   await expect(page).toHaveURL(/\/admin\/events$/);
-  await expect(page.getByText(code).first()).toBeVisible();
+  const row = await findAdminRow(page, code);
+  await expect(row).toBeVisible();
   await shot(page, "admin-created-1440.png");
 
-  const row = page.locator("tr", { hasText: code });
   await row.getByRole("button", { name: "Add seats" }).click();
   await page.getByLabel("Seats to add").fill("5");
   await page.getByRole("button", { name: "Add seats" }).last().click();

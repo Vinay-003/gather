@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { findAdminRow } from "./admin-table.js";
 
 const api = "http://localhost:4000";
 
@@ -146,9 +147,15 @@ test("admin can edit booked-event metadata, preserve the exact schedule, and del
   await page.getByLabel("Password", { exact: true }).fill("e2e-admin-password-42");
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("link", { name: "Admin", exact: true }).click();
-  const row = page.getByRole("row").filter({ hasText: event.name });
+  let row = await findAdminRow(page, event.name);
+  expect(
+    (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations,
+  ).toHaveLength(0);
   await row.getByRole("link", { name: "Edit" }).click();
   await expect(page.getByRole("heading", { name: "Edit event" })).toBeVisible();
+  expect(
+    (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations,
+  ).toHaveLength(0);
   await page.screenshot({ path: info.outputPath("event-edit.png") });
   await page.getByLabel(/ticket price/i).fill("149.75");
   const updated = page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith(event.id));
@@ -157,6 +164,7 @@ test("admin can edit booked-event metadata, preserve the exact schedule, and del
   expect(saved.status()).toBe(200);
   expect((await saved.json()).startsAt).toBe(event.startsAt);
   await expect(page).toHaveURL(/\/admin\/events$/);
+  row = await findAdminRow(page, event.name);
   await expect(row.getByText("₹149.75")).toBeVisible();
 
   await row.getByRole("button", { name: `Delete ${event.name}` }).click();
@@ -262,6 +270,9 @@ test("six viewport sizes keep the booking controls usable without overflow", asy
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.screenshot({ path: info.outputPath("event-detail.png") });
+  expect(
+    (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations,
+  ).toHaveLength(0);
   await page.getByRole("link", { name: "My bookings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "My bookings", exact: true })).toBeVisible();
   await expect(page.getByText(/no bookings/i)).toBeVisible();
