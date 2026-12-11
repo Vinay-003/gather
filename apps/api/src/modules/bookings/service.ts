@@ -81,7 +81,8 @@ export class BookingsService {
 
         const decremented = await this.eventsRepo.decrementIfAvailable(client, eventId, tickets);
         if (!decremented) {
-          throw AppError.conflict("INSUFFICIENT_SEATS", "Not enough seats available");
+          // The event lock keeps inventory and deletion unchanged since validation.
+          throw AppError.conflict("EVENT_ALREADY_STARTED", "This event has already started");
         }
 
         const booking = await this.repo.insert(client, {
@@ -131,6 +132,9 @@ export class BookingsService {
           throw AppError.conflict("EVENT_ALREADY_STARTED", "This event has already started");
         }
         const cancelledAt = await this.repo.markCancelled(client, bookingId);
+        if (!cancelledAt) {
+          throw AppError.conflict("EVENT_ALREADY_STARTED", "This event has already started");
+        }
         await this.eventsRepo.incrementSeats(client, booking.eventId, booking.tickets);
         this.logger.info({ bookingId, eventId: booking.eventId }, "booking cancelled");
         return dtoFrom(event, { ...booking, status: "CANCELLED" }, cancelledAt);
