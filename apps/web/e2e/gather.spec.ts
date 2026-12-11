@@ -1,14 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const shotsDir = join(here, "../../../docs/screenshots");
+import { isoToLocalInput } from "../src/lib/format.js";
 
 async function shot(page: Page, name: string) {
-  mkdirSync(shotsDir, { recursive: true });
-  await page.screenshot({ path: join(shotsDir, name), fullPage: false });
+  await page.screenshot({ path: test.info().outputPath(name), fullPage: false });
 }
 
 const stamp = Date.now();
@@ -25,13 +19,7 @@ async function register(page: Page, email = customer.email) {
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(customer.password);
   await page.getByRole("button", { name: "Create account" }).click();
-  try {
-    await expect(page).toHaveURL(/\/events/, { timeout: 8_000 });
-  } catch {
-    // Transient backend latency: values are retained, resubmit once.
-    await page.getByRole("button", { name: "Create account" }).click();
-    await expect(page).toHaveURL(/\/events/);
-  }
+  await expect(page).toHaveURL(/\/events/);
 }
 
 async function login(page: Page, email: string, password: string) {
@@ -39,12 +27,7 @@ async function login(page: Page, email: string, password: string) {
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  try {
-    await expect(page).toHaveURL(/\/events/, { timeout: 8_000 });
-  } catch {
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/events/);
-  }
+  await expect(page).toHaveURL(/\/events/);
 }
 
 test("customer journey: register, discover, book, history, cancel", async ({ page }) => {
@@ -89,8 +72,10 @@ test("admin journey: sign in, create event via form, add seats", async ({ page }
   await page.getByLabel("Category").selectOption("SPORTS");
   await page.getByLabel("Event name").fill("E2E Test Match");
   await page.getByLabel("Venue").fill("E2E Arena");
-  const future = new Date(Date.now() + 2 * 86_400_000);
-  const local = future.toISOString().slice(0, 16);
+  // Use an early upcoming fixture so unrelated pagination fixtures cannot
+  // push the new event off the first page of the admin list.
+  const future = new Date(Date.now() + 30 * 60_000);
+  const local = isoToLocalInput(future.toISOString());
   await page.getByLabel(/starts at/i).fill(local);
   await page.getByLabel(/ticket price/i).fill("250.00");
   await page.getByLabel("Available seats").fill("10");

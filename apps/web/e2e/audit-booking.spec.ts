@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
@@ -136,7 +136,7 @@ test("admin can edit booked-event metadata, preserve the exact schedule, and del
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Delete event" }).click();
   await expect(dialog.getByRole("alert")).toContainText("confirmed bookings");
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.getByRole("button", { name: "Keep event", exact: true }).click();
   const record = await booking.json();
   const cancelled = await request.post(`${api}/api/bookings/${record.id}/cancel`, { headers, data: {} });
   expect(cancelled.status()).toBe(200);
@@ -182,4 +182,95 @@ test("booking dialog traps focus, Escape restores the opener, and core screens p
   await info.attach("axe-results", { body: JSON.stringify(audits, null, 2), contentType: "application/json" });
   await expect(opener).toBeFocused();
   expect(audits.flatMap(({ violations }) => violations)).toEqual([]);
+});
+
+test("six viewport sizes keep the booking controls usable without overflow", async ({ page, request, browser }, info) => {
+  const event = await createEvent(request, 4);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await register(page);
+  await page.getByLabel(/search events/i).fill(event.name);
+  await expect(page).toHaveURL((url) => url.searchParams.get("q") === event.name);
+  await page.getByRole("link", { name: event.name, exact: true }).click();
+  await expect(page.getByRole("heading", { name: event.name })).toBeVisible();
+  const assertFits = async () => {
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  };
+  for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [1024, 768], [1440, 900], [1920, 1080]]) {
+    await page.setViewportSize({ width, height });
+    await assertFits();
+    await page.getByRole("button", { name: "Book tickets" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("button", { name: "Confirm booking" })).toBeInViewport();
+    await assertFits();
+    if ([320, 390, 1440].includes(width)) await page.screenshot({ path: info.outputPath(`booking-${width}.png`) });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.screenshot({ path: info.outputPath("event-detail.png") });
+  await page.getByRole("link", { name: "My bookings", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "My bookings", exact: true })).toBeVisible();
+  await expect(page.getByText(/no bookings/i)).toBeVisible();
+  for (const screen of ["history"]) {
+    const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    expect(violations.map(({ id }) => id), screen).toEqual([]);
+  }
+  await info.attach("browser-version", { body: browser.version(), contentType: "text/plain" });
+  expect(errors).toEqual([]);
+});
+
+test("search filters combine, pagination resets, and the sold-out action remains disabled", async ({ page, request }, info) => {
+  const fixture = await createEvent(request, 1);
+  const headers = { Authorization: `Bearer ${fixture.token}` };
+  const name = `Filtered ${randomUUID().slice(0, 8)}`;
+  await Promise.all(Array.from({ length: 14 }, async (_, i) => {
+    const created = await request.post(`${api}/api/events`, { headers, data: {
+      code: `F-${randomUUID().slice(0, 16)}`, name: `${name} ${i}`, venue: "Portable Test Hall",
+      category: "CONCERT", startsAt: fixture.startsAt, ticketPrice: "33.45", availableSeats: 2,
+    } });
+    expect(created.status()).toBe(201);
+  }));
+  await register(page);
+  await page.getByLabel(/search events/i).fill(name);
+  await expect(page.getByText("14 upcoming events")).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Page 2 of 2")).toBeVisible();
+  await page.getByRole("button", { name: "Music", exact: true }).click();
+  await expect(page.getByText("Page 1 of 2")).toBeVisible();
+  await page.getByLabel("Venue", { exact: true }).fill("Portable Test Hall");
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(fixture.startsAt));
+  await page.getByLabel("From", { exact: true }).fill(day);
+  await page.getByLabel("To", { exact: true }).fill(day);
+  await page.getByLabel(/min price/i).fill("33.45");
+  await page.getByLabel(/max price/i).fill("33.45");
+  await expect(page.getByText("14 upcoming events")).toBeVisible();
+  await page.getByLabel(/max price/i).fill("33.44");
+  await page.getByLabel(/min price/i).fill("0");
+  await expect(page.getByText("No events match those filters")).toBeVisible();
+  await page.getByRole("button", { name: "Clear all filters" }).first().click();
+
+  await page.getByLabel(/search events/i).fill("Hamlet, Retold");
+  await expect(page.getByRole("heading", { name: "Hamlet, Retold" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sold out", exact: true })).toBeDisabled();
+  await page.screenshot({ path: info.outputPath("sold-out.png") });
+});
+
+test("an expired API session sends the user back to login and hides admin navigation", async ({ page }) => {
+  await register(page);
+  await expect(page.getByRole("link", { name: "Admin", exact: true })).toHaveCount(0);
+  await page.route("**/api/bookings/me**", async (route) => {
+    const auth = route.request().headers().authorization!;
+    const [header, payload] = auth.slice("Bearer ".length).split(".");
+    const claims = JSON.parse(Buffer.from(payload!, "base64url").toString());
+    claims.exp = 1;
+    const parts = `${header}.${Buffer.from(JSON.stringify(claims)).toString("base64url")}`;
+    const signature = createHmac("sha256", "e2e-test-secret-for-local-runs-only-32bytes").update(parts).digest("base64url");
+    const actual = await route.fetch({ headers: { ...route.request().headers(), authorization: `Bearer ${parts}.${signature}` } });
+    expect(actual.status()).toBe(401);
+    await route.fulfill({ response: actual });
+  }, { times: 1 });
+  await page.getByRole("link", { name: "My bookings", exact: true }).click();
+  await expect(page).toHaveURL(/\/login/);
 });
