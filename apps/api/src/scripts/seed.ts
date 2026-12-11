@@ -1,8 +1,8 @@
-import { loadWorkspaceEnv } from "../config/local-env.js";
 import { randomUUID } from "node:crypto";
 import { hash } from "argon2";
-import { createPool, withTransaction } from "../infrastructure/db/pool.js";
+import { loadWorkspaceEnv } from "../config/local-env.js";
 import { runMigrations } from "../infrastructure/db/migrate.js";
+import { createPool, type Pool, type PoolClient, withTransaction } from "../infrastructure/db/pool.js";
 import { rupeesToPaise } from "../shared/money.js";
 
 loadWorkspaceEnv();
@@ -99,8 +99,89 @@ const SEED_EVENTS: SeedEvent[] = [
   },
 ];
 
-const pool = createPool(databaseUrl, 2);
-try {
+async function recordInventory(
+  client: PoolClient,
+  ownerId: string,
+  eventId: string,
+  tickets: number,
+  price: bigint,
+) {
+  await client.query(
+    `INSERT INTO bookings (user_id,event_id,tickets,unit_price_paise,total_price_paise,booked_at)
+     VALUES ($1,$2,$3,$4,$5,clock_timestamp())`,
+    [ownerId, eventId, tickets, price.toString(), (price * BigInt(tickets)).toString()],
+  );
+}
+
+async function repairLegacyDemoLedger(pool: Pool) {
+  // The pre-audit seed set low/sold-out availability without recording its reservations.
+  const codes = new Set(["DERBY-2026-02", "HAMLET-2026"]);
+  const ownerEmail = `legacy-seed-${randomUUID()}@gather.invalid`;
+  const passwordHash = await hash(randomUUID());
+  const { repaired, skipped } = await withTransaction(pool, async (client) => {
+    let ownerId: string | undefined;
+    const repaired: string[] = [];
+    const skipped: string[] = [];
+    for (const fixture of SEED_EVENTS.filter(({ code }) => codes.has(code))) {
+      const price = rupeesToPaise(fixture.price);
+      // Booking and cancellation acquire this same event row lock before adjusting inventory.
+      const {
+        rows: [event],
+      } = await client.query<{ id: string; available_seats: number }>(
+        `SELECT id, available_seats FROM events
+         WHERE code=$1 AND name=$2 AND venue=$3 AND category=$4 AND description=$5
+           AND capacity=$6 AND price_paise=$7 AND deleted_at IS NULL
+         FOR UPDATE`,
+        [
+          fixture.code,
+          fixture.name,
+          fixture.venue,
+          fixture.category,
+          fixture.description,
+          fixture.capacity,
+          price.toString(),
+        ],
+      );
+      if (!event) {
+        skipped.push(fixture.code);
+        continue;
+      }
+      // Read the ledger after locking so a concurrent booking or cancellation is included.
+      const {
+        rows: [ledger],
+      } = await client.query<{ confirmed: string }>(
+        "SELECT COALESCE(SUM(tickets), 0) AS confirmed FROM bookings WHERE event_id=$1 AND status='CONFIRMED'",
+        [event.id],
+      );
+      const gap = BigInt(fixture.capacity - event.available_seats) - BigInt(ledger!.confirmed);
+      if (gap === 0n) continue;
+      const reserved = fixture.capacity - fixture.availableSeats;
+      if (gap !== BigInt(reserved)) {
+        skipped.push(fixture.code);
+        continue;
+      }
+      if (!ownerId) {
+        // Create a fresh owner with an unshared password. Never attach repairs to an existing account.
+        const {
+          rows: [owner],
+        } = await client.query<{ id: string }>(
+          "INSERT INTO users (email, display_name, password_hash) VALUES ($1, 'Legacy demo inventory', $2) RETURNING id",
+          [ownerEmail, passwordHash],
+        );
+        ownerId = owner!.id;
+      }
+      await recordInventory(client, ownerId, event.id, reserved, price);
+      repaired.push(fixture.code);
+    }
+    return { repaired, skipped };
+  });
+  console.log(
+    `Legacy demo ledger: ${repaired.length} event(s) repaired${repaired.length ? ` (${repaired.join(", ")})` : ""}`,
+  );
+  if (skipped.length) console.log(`Skipped missing or unexpected fixtures: ${skipped.join(", ")}`);
+}
+
+async function seedDemoCatalogue(pool: Pool) {
   await runMigrations(pool);
   const email = "seed-inventory@gather.invalid";
   // This ledger owner has no known password and cannot be used by a demo visitor.
@@ -139,17 +220,22 @@ try {
         const owner = await client.query<{ id: string }>("SELECT id FROM users WHERE email=$1", [email]);
         ledgerOwner = owner.rows[0]!.id;
       }
-      await client.query(
-        `INSERT INTO bookings (user_id,event_id,tickets,unit_price_paise,total_price_paise,booked_at)
-         VALUES ($1,$2,$3,$4,$5,clock_timestamp())`,
-        [ledgerOwner, eventId, reserved, price.toString(), (price * BigInt(reserved)).toString()],
-      );
+      await recordInventory(client, ledgerOwner, eventId, reserved, price);
     }
     return count;
   });
   console.log(
     `Seed complete: ${inserted} event(s) inserted, ${SEED_EVENTS.length - inserted} already present`,
   );
+}
+
+const pool = createPool(databaseUrl, 2);
+try {
+  if (process.argv.includes("--repair-legacy-demo-ledger")) {
+    await repairLegacyDemoLedger(pool);
+  } else {
+    await seedDemoCatalogue(pool);
+  }
 } finally {
   await pool.end();
 }

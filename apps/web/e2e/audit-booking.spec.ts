@@ -140,7 +140,7 @@ test("admin can edit booked-event metadata, preserve the exact schedule, and del
 }, info) => {
   const event = await createEvent(request, 5);
   const headers = { Authorization: `Bearer ${event.token}` };
-  const booking = await request.post(`${api}/api/events/${event.id}/book`, { headers, data: { tickets: 2 } });
+  const booking = await request.post(`${api}/api/events/${event.id}/book`, { headers, data: { tickets: 5 } });
   expect(booking.status()).toBe(201);
   await page.goto("/login");
   await page.getByLabel("Email", { exact: true }).fill("e2e-admin@gather.test");
@@ -162,7 +162,7 @@ test("admin can edit booked-event metadata, preserve the exact schedule, and del
   await page.getByRole("button", { name: "Save changes" }).click();
   const saved = await updated;
   expect(saved.status()).toBe(200);
-  expect((await saved.json()).startsAt).toBe(event.startsAt);
+  expect(await saved.json()).toMatchObject({ startsAt: event.startsAt, availableSeats: 0 });
   await expect(page).toHaveURL(/\/admin\/events$/);
   row = await findAdminRow(page, event.name);
   await expect(row.getByText("₹149.75")).toBeVisible();
