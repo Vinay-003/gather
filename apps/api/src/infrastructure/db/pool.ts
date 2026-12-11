@@ -3,12 +3,20 @@ import pg from "pg";
 export type Pool = pg.Pool;
 export type PoolClient = pg.PoolClient;
 
-export function createPool(connectionString: string, max = 5): Pool {
+export function createPool(connectionString: string, max = 5, mode: "runtime" | "administrative" = "administrative"): Pool {
   const pool = new pg.Pool({
     connectionString,
     max,
     connectionTimeoutMillis: 5_000,
     idleTimeoutMillis: 30_000,
+    ...(mode === "runtime" ? {
+      query_timeout: 10_000,
+      // A session SET works through the Supabase session pooler as well as
+      // direct PostgreSQL. Await initialization before handing out the client.
+      onConnect: async (client: pg.ClientBase) => {
+        await client.query("SET lock_timeout = '3s'; SET statement_timeout = '8s'");
+      },
+    } : {}),
   });
   pool.on("error", (err) => {
     // Unexpected idle-client errors: log without connection details.
