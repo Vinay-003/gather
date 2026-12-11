@@ -231,7 +231,7 @@ export function BookingDialog({
             </Button>
           </div>
           <p className="text-xs text-muted">
-            Reservation confirmed without payment processing. Cancel any time before the event starts.
+            Gather takes no payment. You can cancel a confirmed booking before the event starts.
           </p>
         </div>
       )}
