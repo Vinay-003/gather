@@ -10,6 +10,7 @@ export default defineConfig({
     maxWorkers: 1,
     coverage: {
       provider: "v8",
+      include: ["src/**/*.ts", "scripts/**/*.mjs"],
       reporter: ["text", "json-summary"],
       reportsDirectory: "./coverage",
     },
