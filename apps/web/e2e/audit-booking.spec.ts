@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 
 const api = "http://localhost:4000";
 
@@ -10,16 +11,18 @@ async function createEvent(request: APIRequestContext, seats: number) {
   expect(admin.ok()).toBeTruthy();
   const { accessToken } = await admin.json();
   const code = `AUD-${randomUUID().slice(0, 12)}`;
+  const startsAt = new Date(Date.now() + 2 * 3_600_000);
+  startsAt.setUTCSeconds(37, 123);
   const event = await request.post(`${api}/api/events`, {
     headers: { Authorization: `Bearer ${accessToken}` },
     data: {
       code, name: code, venue: "Local Audit Hall", category: "CONCERT",
-      startsAt: new Date(Date.now() + 86_400_000).toISOString(), ticketPrice: "120.25",
+      startsAt: startsAt.toISOString(), ticketPrice: "120.25",
       availableSeats: seats,
     },
   });
   expect(event.status()).toBe(201);
-  return { ...await event.json(), token: accessToken } as { id: string; name: string; token: string };
+  return { ...await event.json(), token: accessToken } as { id: string; name: string; token: string; startsAt: string };
 }
 
 async function register(page: Page) {
@@ -104,4 +107,79 @@ test("two independent customers racing for one seat see the actual remaining inv
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
+});
+
+test("admin can edit booked-event metadata, preserve the exact schedule, and delete an eligible event", async ({ page, request }, info) => {
+  const event = await createEvent(request, 5);
+  const headers = { Authorization: `Bearer ${event.token}` };
+  const booking = await request.post(`${api}/api/events/${event.id}/book`, { headers, data: { tickets: 2 } });
+  expect(booking.status()).toBe(201);
+  await page.goto("/login");
+  await page.getByLabel("Email", { exact: true }).fill("e2e-admin@gather.test");
+  await page.getByLabel("Password", { exact: true }).fill("e2e-admin-password-42");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("link", { name: "Admin", exact: true }).click();
+  const row = page.getByRole("row").filter({ hasText: event.name });
+  await row.getByRole("link", { name: "Edit" }).click();
+  await expect(page.getByRole("heading", { name: "Edit event" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("event-edit.png") });
+  await page.getByLabel(/ticket price/i).fill("149.75");
+  const updated = page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith(event.id));
+  await page.getByRole("button", { name: "Save changes" }).click();
+  const saved = await updated;
+  expect(saved.status()).toBe(200);
+  expect((await saved.json()).startsAt).toBe(event.startsAt);
+  await expect(page).toHaveURL(/\/admin\/events$/);
+  await expect(row.getByText("₹149.75")).toBeVisible();
+
+  await row.getByRole("button", { name: `Delete ${event.name}` }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Delete event" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("confirmed bookings");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  const record = await booking.json();
+  const cancelled = await request.post(`${api}/api/bookings/${record.id}/cancel`, { headers, data: {} });
+  expect(cancelled.status()).toBe(200);
+  await row.getByRole("button", { name: `Delete ${event.name}` }).click();
+  await dialog.getByRole("button", { name: "Delete event" }).click();
+  await expect(row).toHaveCount(0);
+  const search = await request.get(`${api}/api/events/search?q=${event.name}`, { headers });
+  expect((await search.json()).total).toBe(0);
+});
+
+test("booking dialog traps focus, Escape restores the opener, and core screens pass axe", async ({ page, request }, info) => {
+  const event = await createEvent(request, 4);
+  const audits = [];
+  const scan = async (screen: string) => {
+    const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    audits.push({ screen, violations: violations.map(({ id, nodes }) => ({ id, selectors: nodes.map(({ target }) => target) })) });
+  };
+  await page.goto("/login");
+  await scan("login");
+  await page.screenshot({ path: info.outputPath("login.png") });
+  await page.goto("/register");
+  await scan("registration");
+  await page.screenshot({ path: info.outputPath("registration.png") });
+  await register(page);
+  await page.getByLabel(/search events/i).fill(event.name);
+  await expect(page).toHaveURL((url) => url.searchParams.get("q") === event.name);
+  const card = page.getByRole("article").filter({ has: page.getByRole("heading", { name: event.name, exact: true }) });
+  await expect(card).toBeVisible();
+  await scan("filtered discovery");
+  await page.screenshot({ path: info.outputPath("filtered-discovery.png") });
+  const opener = card.getByRole("button", { name: "Book tickets" });
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await scan("booking dialog");
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press("Tab");
+    expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await info.attach("axe-results", { body: JSON.stringify(audits, null, 2), contentType: "application/json" });
+  await expect(opener).toBeFocused();
+  expect(audits.flatMap(({ violations }) => violations)).toEqual([]);
 });
