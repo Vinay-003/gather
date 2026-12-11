@@ -32,20 +32,30 @@ export function MyBookingsPage() {
   return (
     <main className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6">
       <h1 className="font-serif text-3xl text-ink sm:text-4xl">My bookings</h1>
-      <p className="mt-2 text-muted">Your confirmed reservations and history. Cancel any time before the event starts.</p>
+      <p className="mt-2 text-muted">
+        Your confirmed reservations and history. Cancel any time before the event starts.
+      </p>
 
       <section aria-label="Your bookings" className="mt-6">
         {isLoading ? (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {Array.from({ length: 3 }).map((_, i) => <SkeletonCard key={i} />)}
+            {Array.from({ length: 3 }).map((_, i) => (
+              <SkeletonCard key={i} />
+            ))}
           </div>
         ) : error ? (
-          <ErrorState message={error instanceof Error ? error.message : "Could not load your bookings."} onRetry={() => void refetch()} />
+          <ErrorState
+            message={error instanceof Error ? error.message : "Could not load your bookings."}
+            onRetry={() => void refetch()}
+          />
         ) : !data || data.items.length === 0 ? (
           <div className="rounded-xl border border-line bg-surface p-10 text-center">
             <p className="text-lg font-bold text-ink">No bookings yet</p>
             <p className="mt-1 text-sm text-muted">Find an event worth showing up for.</p>
-            <Link to="/events" className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-pine px-4 text-sm font-semibold text-white hover:bg-pine-deep">
+            <Link
+              to="/events"
+              className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-pine px-4 text-sm font-semibold text-white hover:bg-pine-deep"
+            >
               Discover events
             </Link>
           </div>
@@ -58,10 +68,12 @@ export function MyBookingsPage() {
                     <div>
                       <h2 className="text-lg font-bold text-ink">{booking.event.name}</h2>
                       <p className="mt-0.5 flex items-center gap-1.5 text-sm text-muted">
-                        <CalendarDays className="h-4 w-4" aria-hidden /> {formatDateTimeIST(booking.event.startsAt)} · {booking.event.venue}
+                        <CalendarDays className="h-4 w-4" aria-hidden />{" "}
+                        {formatDateTimeIST(booking.event.startsAt)} · {booking.event.venue}
                       </p>
                       <p className="mt-1 text-sm text-muted">
-                        Booked {formatDateTimeIST(booking.bookedAt)} · {booking.tickets} {booking.tickets === 1 ? "ticket" : "tickets"} · {formatPrice(booking.totalPrice)}
+                        Booked {formatDateTimeIST(booking.bookedAt)} · {booking.tickets}{" "}
+                        {booking.tickets === 1 ? "ticket" : "tickets"} · {formatPrice(booking.totalPrice)}
                       </p>
                     </div>
                     <div className="flex flex-col items-end gap-2">
@@ -73,7 +85,11 @@ export function MyBookingsPage() {
                         {booking.status === "CONFIRMED" ? "Confirmed" : "Cancelled"}
                       </span>
                       {canCancel(booking) ? (
-                        <Button variant="outline" onClick={() => setCancelling(booking)} disabled={cancelMutation.isPending && cancelMutation.variables === booking.id}>
+                        <Button
+                          variant="outline"
+                          onClick={() => setCancelling(booking)}
+                          disabled={cancelMutation.isPending && cancelMutation.variables === booking.id}
+                        >
                           Cancel booking
                         </Button>
                       ) : null}
@@ -84,9 +100,17 @@ export function MyBookingsPage() {
             </ul>
             {data.total > pageSize ? (
               <nav aria-label="Pagination" className="mt-6 flex items-center justify-center gap-3">
-                <Button variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</Button>
+                <Button variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+                  Previous
+                </Button>
                 <span className="text-sm text-muted">Page {page}</span>
-                <Button variant="outline" disabled={page * pageSize >= data.total} onClick={() => setPage((p) => p + 1)}>Next</Button>
+                <Button
+                  variant="outline"
+                  disabled={page * pageSize >= data.total}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                </Button>
               </nav>
             ) : null}
           </>
@@ -95,25 +119,43 @@ export function MyBookingsPage() {
 
       <Dialog
         open={cancelling !== null}
-        onOpenChange={(open) => { if (!open && !cancelMutation.isPending) setCancelling(null); }}
+        onOpenChange={(open) => {
+          if (!open && !cancelMutation.isPending) setCancelling(null);
+        }}
         title="Cancel this booking?"
         description="Your tickets will be returned to the event's available seats immediately."
       >
         {cancelling ? (
           <div className="space-y-4">
             <p className="text-sm text-ink">
-              <strong>{cancelling.event.name}</strong> · {cancelling.tickets} {cancelling.tickets === 1 ? "ticket" : "tickets"} · {formatPrice(cancelling.totalPrice)}
+              <strong>{cancelling.event.name}</strong> · {cancelling.tickets}{" "}
+              {cancelling.tickets === 1 ? "ticket" : "tickets"} · {formatPrice(cancelling.totalPrice)}
             </p>
             {cancelMutation.isError ? (
-              <p role="alert" className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm font-medium text-danger">
-                {cancelMutation.error instanceof Error ? cancelMutation.error.message : "Cancellation failed."}
+              <p
+                role="alert"
+                className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm font-medium text-danger"
+              >
+                {cancelMutation.error instanceof Error
+                  ? cancelMutation.error.message
+                  : "Cancellation failed."}
               </p>
             ) : null}
             <div className="flex gap-2">
-              <Button variant="outline" className="flex-1" disabled={cancelMutation.isPending} onClick={() => setCancelling(null)}>
+              <Button
+                variant="outline"
+                className="flex-1"
+                disabled={cancelMutation.isPending}
+                onClick={() => setCancelling(null)}
+              >
                 Keep booking
               </Button>
-              <Button variant="danger" className="flex-1" disabled={cancelMutation.isPending} onClick={() => cancelMutation.mutate(cancelling.id)}>
+              <Button
+                variant="danger"
+                className="flex-1"
+                disabled={cancelMutation.isPending}
+                onClick={() => cancelMutation.mutate(cancelling.id)}
+              >
                 {cancelMutation.isPending ? "Cancelling…" : "Yes, cancel booking"}
               </Button>
             </div>

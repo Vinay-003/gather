@@ -9,7 +9,10 @@ export function Header({ user, onSignOut }: { user: UserDto | null; onSignOut: (
   return (
     <header className="border-b border-line bg-surface">
       <div className="mx-auto flex max-w-[1200px] flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2 sm:px-6">
-        <Link to="/events" className="mr-2 inline-flex min-h-11 items-center gap-2 text-xl font-extrabold tracking-tight text-pine">
+        <Link
+          to="/events"
+          className="mr-2 inline-flex min-h-11 items-center gap-2 text-xl font-extrabold tracking-tight text-pine"
+        >
           <Ticket className="h-6 w-6" aria-hidden />
           Gather
         </Link>
@@ -29,7 +32,10 @@ export function Header({ user, onSignOut }: { user: UserDto | null; onSignOut: (
         <div className="ml-auto flex items-center gap-2">
           {user ? (
             <>
-              <span className="hidden text-sm text-muted sm:inline" aria-label={`Signed in as ${user.displayName}`}>
+              <span
+                className="hidden text-sm text-muted sm:inline"
+                aria-label={`Signed in as ${user.displayName}`}
+              >
                 {user.displayName}
               </span>
               <button

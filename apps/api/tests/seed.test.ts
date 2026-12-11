@@ -7,10 +7,16 @@ it("seeds low-stock and sold-out events with inventory reflected in the booking 
   try {
     await resetDb(pool);
     const env = { ...process.env, DATABASE_URL: testDatabaseUrl() };
-    const seed = () => execFileSync(process.execPath, ["--import", "tsx", "src/scripts/seed.ts"], { env, encoding: "utf8" });
+    const seed = () =>
+      execFileSync(process.execPath, ["--import", "tsx", "src/scripts/seed.ts"], { env, encoding: "utf8" });
     expect(seed()).toContain("6 event(s) inserted");
     expect(seed()).toContain("0 event(s) inserted");
-    const { rows } = await pool.query<{ code: string; capacity: number; available: number; confirmed: number }>(
+    const { rows } = await pool.query<{
+      code: string;
+      capacity: number;
+      available: number;
+      confirmed: number;
+    }>(
       `SELECT e.code, e.capacity, e.available_seats AS available, coalesce(sum(b.tickets), 0)::int AS confirmed
        FROM events e LEFT JOIN bookings b ON b.event_id=e.id AND b.status='CONFIRMED'
        GROUP BY e.id ORDER BY e.code`,

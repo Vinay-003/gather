@@ -53,7 +53,9 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
     jwtSecret: e.JWT_SECRET,
     jwtIssuer: e.JWT_ISSUER,
     jwtAudience: e.JWT_AUDIENCE,
-    corsOrigins: e.CORS_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean),
+    corsOrigins: e.CORS_ORIGINS.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
     dbPoolMax: e.DB_POOL_MAX,
     logLevel: e.LOG_LEVEL,
   };

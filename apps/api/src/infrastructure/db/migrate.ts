@@ -16,7 +16,9 @@ export async function runMigrations(pool: Pool): Promise<string[]> {
          applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
        )`,
     );
-    const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort();
+    const files = readdirSync(MIGRATIONS_DIR)
+      .filter((f) => f.endsWith(".sql"))
+      .sort();
     for (const file of files) {
       const existing = await client.query("SELECT 1 FROM schema_migrations WHERE version = $1", [file]);
       if (existing.rowCount && existing.rowCount > 0) continue;

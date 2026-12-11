@@ -27,7 +27,8 @@ it("returns a retryable 503 when authentication cannot connect to PostgreSQL", a
   const runtime = createPool(unreachable.href, 1, "runtime");
   try {
     const response = await request(makeApp(runtime)).post("/api/auth/login").send({
-      email: "nobody@example.test", password: "local-test-password",
+      email: "nobody@example.test",
+      password: "local-test-password",
     });
     expect(response.status).toBe(503);
     expect(response.headers["retry-after"]).toBe("1");

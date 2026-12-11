@@ -96,7 +96,9 @@ test("mobile viewport: discovery and booking dialog fit without horizontal scrol
   await register(page, `e2e-mobile-${stamp}@gather.test`);
   await expect(page.getByRole("heading", { name: /discover experiences/i })).toBeVisible();
   await shot(page, "discovery-390.png");
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
   expect(overflow).toBeLessThanOrEqual(0);
   await page.getByRole("button", { name: "Book tickets" }).first().click();
   await expect(page.getByRole("dialog")).toBeVisible();

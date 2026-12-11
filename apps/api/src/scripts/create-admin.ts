@@ -25,7 +25,9 @@ const databaseUrl = process.env.DATABASE_URL ?? process.env.MIGRATION_DATABASE_U
 const config = loadConfig({
   databaseUrl,
   jwtSecret: process.env.JWT_SECRET ?? "dev-only-secret-not-for-production-32ch",
-  corsOrigins: process.env.CORS_ORIGINS?.split(",").map((s) => s.trim()).filter(Boolean) ?? ["http://localhost:5173"],
+  corsOrigins: process.env.CORS_ORIGINS?.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean) ?? ["http://localhost:5173"],
 });
 const pool = createPool(config.databaseUrl, 2);
 const service = new AuthService(new AuthRepository(pool), config, pino({ level: "silent" }));

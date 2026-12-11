@@ -43,7 +43,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Token is memory-only: a page refresh intentionally signs out, and the
   // user simply signs in again (30-minute tokens, no refresh endpoint).
   const bookingRecovery = useMemo(() => new Map<string, BookingRecovery>(), [user?.id]);
-  const value = useMemo<AuthState>(() => ({ user, signIn, signOut, bookingRecovery }), [user, signIn, signOut, bookingRecovery]);
+  const value = useMemo<AuthState>(
+    () => ({ user, signIn, signOut, bookingRecovery }),
+    [user, signIn, signOut, bookingRecovery],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

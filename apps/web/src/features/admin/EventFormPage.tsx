@@ -4,7 +4,12 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { EVENT_CATEGORIES, priceStringSchema, type CreateEventInput, type EventCategory } from "@gather/contracts";
+import {
+  EVENT_CATEGORIES,
+  priceStringSchema,
+  type CreateEventInput,
+  type EventCategory,
+} from "@gather/contracts";
 import { api, ApiError } from "../../lib/api.js";
 import { isoToLocalInput, localInputToIso } from "../../lib/format.js";
 import { Button, ErrorState, Field, Input } from "../../components/ui/ui.js";
@@ -56,11 +61,21 @@ export function EventFormPage({ mode }: { mode: "new" | "edit" }) {
       : {}),
   });
 
-  if (mode === "edit" && eventQuery.isLoading) return <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6"><p className="text-muted">Loading event…</p></main>;
+  if (mode === "edit" && eventQuery.isLoading)
+    return (
+      <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
+        <p className="text-muted">Loading event…</p>
+      </main>
+    );
   if (mode === "edit" && eventQuery.error) {
     return (
       <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
-        <ErrorState message={eventQuery.error instanceof Error ? eventQuery.error.message : "Could not load this event."} onRetry={() => void eventQuery.refetch()} />
+        <ErrorState
+          message={
+            eventQuery.error instanceof Error ? eventQuery.error.message : "Could not load this event."
+          }
+          onRetry={() => void eventQuery.refetch()}
+        />
       </main>
     );
   }
@@ -68,9 +83,10 @@ export function EventFormPage({ mode }: { mode: "new" | "edit" }) {
   const onSubmit = async (values: FormValues) => {
     setServerError(null);
     const existingStartsAt = eventQuery.data?.startsAt;
-    const startsAt = existingStartsAt && isoToLocalInput(existingStartsAt) === values.startsAtLocal
-      ? existingStartsAt
-      : localInputToIso(values.startsAtLocal);
+    const startsAt =
+      existingStartsAt && isoToLocalInput(existingStartsAt) === values.startsAtLocal
+        ? existingStartsAt
+        : localInputToIso(values.startsAtLocal);
     const base = {
       code: values.code,
       name: values.name,
@@ -98,22 +114,43 @@ export function EventFormPage({ mode }: { mode: "new" | "edit" }) {
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
-      <Link to="/admin/events" className="text-sm font-semibold text-pine hover:underline">← All events</Link>
-      <h1 className="mt-3 font-serif text-3xl text-ink sm:text-4xl">{mode === "new" ? "New event" : "Edit event"}</h1>
-      <p className="mt-1 text-muted">Date and time are in Indian Standard Time (IST, UTC+05:30). Prices are in rupees, e.g. 499.00.</p>
+      <Link to="/admin/events" className="text-sm font-semibold text-pine hover:underline">
+        ← All events
+      </Link>
+      <h1 className="mt-3 font-serif text-3xl text-ink sm:text-4xl">
+        {mode === "new" ? "New event" : "Edit event"}
+      </h1>
+      <p className="mt-1 text-muted">
+        Date and time are in Indian Standard Time (IST, UTC+05:30). Prices are in rupees, e.g. 499.00.
+      </p>
 
-      <form onSubmit={handleSubmit(onSubmit)} noValidate className="mt-6 space-y-4 rounded-xl border border-line bg-surface p-5">
+      <form
+        onSubmit={handleSubmit(onSubmit)}
+        noValidate
+        className="mt-6 space-y-4 rounded-xl border border-line bg-surface p-5"
+      >
         {serverError ? (
-          <p role="alert" className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm font-medium text-danger">{serverError}</p>
+          <p
+            role="alert"
+            className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm font-medium text-danger"
+          >
+            {serverError}
+          </p>
         ) : null}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Event code" htmlFor="ev-code" error={errors.code?.message}>
             <Input id="ev-code" placeholder="JAZZ-2026-01" {...register("code")} />
           </Field>
           <Field label="Category" htmlFor="ev-category" error={errors.category?.message}>
-            <select id="ev-category" className="min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-base" {...register("category")}>
+            <select
+              id="ev-category"
+              className="min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-base"
+              {...register("category")}
+            >
               {EVENT_CATEGORIES.map((c) => (
-                <option key={c} value={c}>{CATEGORY_LABELS[c]}</option>
+                <option key={c} value={c}>
+                  {CATEGORY_LABELS[c]}
+                </option>
               ))}
             </select>
           </Field>
@@ -134,12 +171,20 @@ export function EventFormPage({ mode }: { mode: "new" | "edit" }) {
         </div>
         {mode === "new" ? (
           <Field label="Available seats" htmlFor="ev-seats" error={errors.availableSeats?.message}>
-            <Input id="ev-seats" type="number" min={0} {...register("availableSeats", { valueAsNumber: true })} />
-            <p className="text-xs text-muted">Initial capacity equals available seats; use “Add seats” later to grow it.</p>
+            <Input
+              id="ev-seats"
+              type="number"
+              min={0}
+              {...register("availableSeats", { valueAsNumber: true })}
+            />
+            <p className="text-xs text-muted">
+              Initial capacity equals available seats; use “Add seats” later to grow it.
+            </p>
           </Field>
         ) : (
           <p className="text-sm text-muted">
-            Seat counts are managed with “Add seats” from the events list, and bookings already made keep their original price.
+            Seat counts are managed with “Add seats” from the events list, and bookings already made keep
+            their original price.
           </p>
         )}
         <Field label="Description (optional)" htmlFor="ev-desc" error={errors.description?.message}>
@@ -155,7 +200,9 @@ export function EventFormPage({ mode }: { mode: "new" | "edit" }) {
           <Button type="submit" className="flex-1" disabled={isSubmitting}>
             {isSubmitting ? "Saving…" : mode === "new" ? "Create event" : "Save changes"}
           </Button>
-          <Button variant="outline" onClick={() => navigate("/admin/events")} disabled={isSubmitting}>Cancel</Button>
+          <Button variant="outline" onClick={() => navigate("/admin/events")} disabled={isSubmitting}>
+            Cancel
+          </Button>
         </div>
       </form>
     </main>

@@ -48,9 +48,8 @@ export function BookingDialog({
   const clampedQty = unresolved?.tickets ?? Math.min(quantity, max);
   const pending = phase.kind === "pending";
   const quantityLocked = pending || unresolved !== undefined;
-  const cannotStartNewBooking = !unresolved && (
-    event.availableSeats === 0 || (phase.kind === "conflict" && phase.eventUnavailable)
-  );
+  const cannotStartNewBooking =
+    !unresolved && (event.availableSeats === 0 || (phase.kind === "conflict" && phase.eventUnavailable));
   const unitPaise = priceToPaise(event.ticketPrice);
 
   const invalidate = () => {
@@ -79,7 +78,11 @@ export function BookingDialog({
       } else {
         recovery.delete(event.id);
         if (err.status === 409 || err.status === 404) invalidate();
-        setPhase({ kind: "conflict", message, eventUnavailable: err.status === 404 || err.code === "EVENT_ALREADY_STARTED" });
+        setPhase({
+          kind: "conflict",
+          message,
+          eventUnavailable: err.status === 404 || err.code === "EVENT_ALREADY_STARTED",
+        });
       }
     } finally {
       inFlight.current = false;
@@ -91,7 +94,17 @@ export function BookingDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange} title={phase.kind === "success" ? (phase.booking.status === "CANCELLED" ? "Booking cancelled" : "Booking confirmed") : "Book tickets"}>
+    <Dialog
+      open={open}
+      onOpenChange={handleOpenChange}
+      title={
+        phase.kind === "success"
+          ? phase.booking.status === "CANCELLED"
+            ? "Booking cancelled"
+            : "Booking confirmed"
+          : "Book tickets"
+      }
+    >
       {phase.kind === "success" ? (
         <div className="space-y-3">
           <p className="text-sm text-muted">
@@ -100,26 +113,45 @@ export function BookingDialog({
               : "Your reservation is confirmed. You can find it in My bookings. Gather does not take payment."}
           </p>
           <dl className="space-y-1 rounded-lg bg-paper p-3 text-sm">
-            <div className="flex justify-between"><dt className="text-muted">Booking ID</dt><dd className="font-mono font-semibold">{phase.booking.id}</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">Tickets</dt><dd className="font-semibold">{phase.booking.tickets}</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">Total</dt><dd className="font-semibold">{formatPrice(phase.booking.totalPrice)}</dd></div>
+            <div className="flex justify-between">
+              <dt className="text-muted">Booking ID</dt>
+              <dd className="font-mono font-semibold">{phase.booking.id}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-muted">Tickets</dt>
+              <dd className="font-semibold">{phase.booking.tickets}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-muted">Total</dt>
+              <dd className="font-semibold">{formatPrice(phase.booking.totalPrice)}</dd>
+            </div>
           </dl>
           <div className="flex gap-2">
-            <Link to="/bookings" onClick={onClose} className="inline-flex min-h-11 flex-1 items-center justify-center rounded-lg bg-pine px-4 text-sm font-semibold text-white hover:bg-pine-deep">
+            <Link
+              to="/bookings"
+              onClick={onClose}
+              className="inline-flex min-h-11 flex-1 items-center justify-center rounded-lg bg-pine px-4 text-sm font-semibold text-white hover:bg-pine-deep"
+            >
               View my bookings
             </Link>
-            <Button variant="outline" onClick={onClose}>Done</Button>
+            <Button variant="outline" onClick={onClose}>
+              Done
+            </Button>
           </div>
         </div>
       ) : (
         <div className="space-y-4">
           <div className="rounded-lg bg-paper p-3">
             <p className="font-bold text-ink">{event.name}</p>
-            <p className="text-sm text-muted">{formatDateTimeIST(event.startsAt)} · {event.venue}</p>
+            <p className="text-sm text-muted">
+              {formatDateTimeIST(event.startsAt)} · {event.venue}
+            </p>
           </div>
 
           <div>
-            <label htmlFor="booking-qty" className="text-sm font-semibold text-ink">Tickets</label>
+            <label htmlFor="booking-qty" className="text-sm font-semibold text-ink">
+              Tickets
+            </label>
             <div className="mt-1.5 flex items-stretch gap-2">
               <Button
                 variant="outline"
@@ -157,8 +189,14 @@ export function BookingDialog({
           </div>
 
           <dl className="space-y-1 text-sm">
-            <div className="flex justify-between"><dt className="text-muted">Ticket price</dt><dd>{formatPrice(event.ticketPrice)}</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">Tickets</dt><dd>× {clampedQty}</dd></div>
+            <div className="flex justify-between">
+              <dt className="text-muted">Ticket price</dt>
+              <dd>{formatPrice(event.ticketPrice)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-muted">Tickets</dt>
+              <dd>× {clampedQty}</dd>
+            </div>
             <div className="flex justify-between border-t border-line pt-2 text-base font-bold">
               <dt>Total</dt>
               <dd>{formatPaise(unitPaise * BigInt(clampedQty))}</dd>
@@ -166,23 +204,35 @@ export function BookingDialog({
           </dl>
 
           {phase.kind === "conflict" ? (
-            <p role="alert" className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm font-medium text-danger">
+            <p
+              role="alert"
+              className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm font-medium text-danger"
+            >
               {phase.message}
             </p>
           ) : null}
           {phase.kind === "network" ? (
             <p role="alert" className="rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink">
-              {phase.message} Your booking intent is kept — retrying with the button below will not double-book.
+              {phase.message} Your booking intent is kept — retrying with the button below will not
+              double-book.
             </p>
           ) : null}
 
           <div className="flex gap-2">
-            <Button variant="outline" className="flex-1" disabled={pending} onClick={onClose}>Cancel</Button>
-            <Button className="flex-1" disabled={pending || cannotStartNewBooking} onClick={() => void confirm()}>
+            <Button variant="outline" className="flex-1" disabled={pending} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              className="flex-1"
+              disabled={pending || cannotStartNewBooking}
+              onClick={() => void confirm()}
+            >
               {pending ? "Booking…" : phase.kind === "network" ? "Retry booking" : "Confirm booking"}
             </Button>
           </div>
-          <p className="text-xs text-muted">Reservation confirmed without payment processing. Cancel any time before the event starts.</p>
+          <p className="text-xs text-muted">
+            Reservation confirmed without payment processing. Cancel any time before the event starts.
+          </p>
         </div>
       )}
     </Dialog>

@@ -12,8 +12,7 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 30_000,
       // Busy-database (503) reads retry briefly; other failures surface fast.
-      retry: (failureCount, error) =>
-        error instanceof ApiError && error.status === 503 && failureCount < 2,
+      retry: (failureCount, error) => error instanceof ApiError && error.status === 503 && failureCount < 2,
     },
     mutations: { retry: false },
   },

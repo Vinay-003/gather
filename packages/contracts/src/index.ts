@@ -27,9 +27,7 @@ export const registerSchema = z
   .strict();
 export type RegisterInput = z.infer<typeof registerSchema>;
 
-export const loginSchema = z
-  .object({ email: emailSchema, password: z.string().min(1).max(128) })
-  .strict();
+export const loginSchema = z.object({ email: emailSchema, password: z.string().min(1).max(128) }).strict();
 export type LoginInput = z.infer<typeof loginSchema>;
 
 export const userSchema = z.object({
@@ -58,7 +56,12 @@ export const eventInputSchema = z
       .string()
       .trim()
       .transform((v) => v.toUpperCase())
-      .pipe(z.string().regex(/^[A-Z0-9-]+$/, "Code may contain letters, digits and hyphens").max(32)),
+      .pipe(
+        z
+          .string()
+          .regex(/^[A-Z0-9-]+$/, "Code may contain letters, digits and hyphens")
+          .max(32),
+      ),
     name: z.string().trim().min(1).max(120),
     venue: z.string().trim().min(1).max(160),
     category: z.enum(EVENT_CATEGORIES),
@@ -90,14 +93,10 @@ export const eventSchema = z.object({
 });
 export type EventDto = z.infer<typeof eventSchema>;
 
-export const bookTicketsSchema = z
-  .object({ tickets: z.number().int().min(1).max(1_000_000) })
-  .strict();
+export const bookTicketsSchema = z.object({ tickets: z.number().int().min(1).max(1_000_000) }).strict();
 export type BookTicketsInput = z.infer<typeof bookTicketsSchema>;
 
-export const addSeatsSchema = z
-  .object({ seats: z.number().int().min(1).max(1_000_000) })
-  .strict();
+export const addSeatsSchema = z.object({ seats: z.number().int().min(1).max(1_000_000) }).strict();
 export type AddSeatsInput = z.infer<typeof addSeatsSchema>;
 
 export const bookingEventRefSchema = z.object({

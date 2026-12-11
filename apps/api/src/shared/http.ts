@@ -19,7 +19,10 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, _next
   if (err instanceof AppError) {
     appError = err;
   } else if (err instanceof ZodError) {
-    appError = AppError.validation("Validation failed", err.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
+    appError = AppError.validation(
+      "Validation failed",
+      err.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
+    );
   } else if (err instanceof SyntaxError && "body" in err) {
     appError = AppError.validation("Malformed JSON body");
   } else if (isTransientDbError(err)) {
