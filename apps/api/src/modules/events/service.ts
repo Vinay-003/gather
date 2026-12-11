@@ -24,7 +24,7 @@ export class EventsService {
     const startsAt = new Date(input.startsAt);
     await this.assertFuture(startsAt);
     try {
-      return await this.repo.create(this.repo.getPool(), {
+      const created = await this.repo.create(this.repo.getPool(), {
         code: input.code,
         name: input.name,
         venue: input.venue,
@@ -34,6 +34,8 @@ export class EventsService {
         availableSeats: input.availableSeats,
         description: input.description ?? "",
       });
+      if (!created) throw AppError.validation("Event must start in the future");
+      return created;
     } catch (err) {
       if (isUniqueViolation(err, "events_code_unique")) {
         throw AppError.conflict("EVENT_CODE_EXISTS", "An event with this code already exists");
@@ -106,7 +108,7 @@ export class EventsService {
         }
       }
       try {
-        return await this.repo.update(client, id, {
+        const updated = await this.repo.update(client, id, {
           code: input.code,
           name: input.name,
           venue: input.venue,
@@ -115,6 +117,12 @@ export class EventsService {
           pricePaise: rupeesToPaise(input.ticketPrice),
           description: input.description ?? "",
         });
+        if (!updated) {
+          throw AppError.validation(
+            existing.startsAt <= startsAt ? "Past events cannot be updated" : "Event must start in the future",
+          );
+        }
+        return updated;
       } catch (err) {
         if (isUniqueViolation(err, "events_code_unique")) {
           throw AppError.conflict("EVENT_CODE_EXISTS", "An event with this code already exists");
@@ -136,7 +144,9 @@ export class EventsService {
         throw AppError.validation("Capacity would exceed the maximum of 1000000");
       }
       this.logger.debug({ eventId: id, seats }, "adding seats");
-      return this.repo.addSeats(client, id, seats);
+      const updated = await this.repo.addSeats(client, id, seats);
+      if (!updated) throw AppError.validation("Cannot add seats to a past event");
+      return updated;
     });
   }
 
