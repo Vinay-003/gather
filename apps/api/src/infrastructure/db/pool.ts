@@ -36,6 +36,10 @@ export async function withTransaction<T>(
 ): Promise<T> {
   const client = await pool.connect();
   let discard = false;
+  // pg-pool handles errors while idle. A checked-out PostgreSQL client can
+  // also emit a connection error after an in-flight query has rejected.
+  const onConnectionError = () => { discard = true; };
+  client.on("error", onConnectionError);
   try {
     // One round trip: begin + transaction-local timeouts (literal SQL only).
     await client.query("BEGIN; SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '8s'");
@@ -51,5 +55,6 @@ export async function withTransaction<T>(
     throw err;
   } finally {
     client.release(discard);
+    client.off("error", onConnectionError);
   }
 }
