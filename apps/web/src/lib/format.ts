@@ -64,10 +64,14 @@ export function isoToLocalInput(iso: string): string {
 
 /** `datetime-local` value (Asia/Kolkata wall time) → ISO with +05:30 offset. */
 export function localInputToIso(value: string): string {
-  return value.length === 16 ? `${value}+05:30` : `${value}:00+05:30`;
+  return `${value.length === 16 ? `${value}:00` : value}+05:30`;
 }
 
-/** Date input value (YYYY-MM-DD, IST) → ISO start of that day IST. */
+/** Convert an IST calendar filter to an inclusive start or exclusive end. */
 export function dateInputToIso(value: string, endOfDay = false): string {
-  return endOfDay ? `${value}T23:59:59+05:30` : `${value}T00:00:00+05:30`;
+  if (!endOfDay) return `${value}T00:00:00+05:30`;
+  const nextDay = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(nextDay.getTime())) return value;
+  nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+  return `${nextDay.toISOString().slice(0, 10)}T00:00:00+05:30`;
 }

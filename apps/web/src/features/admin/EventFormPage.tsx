@@ -67,12 +67,16 @@ export function EventFormPage({ mode }: { mode: "new" | "edit" }) {
 
   const onSubmit = async (values: FormValues) => {
     setServerError(null);
+    const existingStartsAt = eventQuery.data?.startsAt;
+    const startsAt = existingStartsAt && isoToLocalInput(existingStartsAt) === values.startsAtLocal
+      ? existingStartsAt
+      : localInputToIso(values.startsAtLocal);
     const base = {
       code: values.code,
       name: values.name,
       venue: values.venue,
       category: values.category as EventCategory,
-      startsAt: localInputToIso(values.startsAtLocal),
+      startsAt,
       ticketPrice: values.ticketPrice,
       description: values.description ?? "",
     };
@@ -85,6 +89,7 @@ export function EventFormPage({ mode }: { mode: "new" | "edit" }) {
       }
       void queryClient.invalidateQueries({ queryKey: ["admin-events"] });
       void queryClient.invalidateQueries({ queryKey: ["events"] });
+      if (id) void queryClient.invalidateQueries({ queryKey: ["event", id] });
       navigate("/admin/events");
     } catch (err) {
       setServerError(err instanceof ApiError ? err.message : "Could not save the event.");
