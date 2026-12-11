@@ -3,10 +3,17 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { AuthResponse, UserDto } from "@gather/contracts";
 import { onUnauthorized, setToken } from "../../lib/api.js";
 
+export interface BookingRecovery {
+  key: string;
+  tickets: number;
+  message: string;
+}
+
 interface AuthState {
   user: UserDto | null;
   signIn: (result: AuthResponse) => void;
   signOut: () => void;
+  bookingRecovery?: Map<string, BookingRecovery>;
 }
 
 export const AuthContext = createContext<AuthState | null>(null);
@@ -35,7 +42,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Token is memory-only: a page refresh intentionally signs out, and the
   // user simply signs in again (30-minute tokens, no refresh endpoint).
-  const value = useMemo<AuthState>(() => ({ user, signIn, signOut }), [user, signIn, signOut]);
+  const bookingRecovery = useMemo(() => new Map<string, BookingRecovery>(), [user?.id]);
+  const value = useMemo<AuthState>(() => ({ user, signIn, signOut, bookingRecovery }), [user, signIn, signOut, bookingRecovery]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

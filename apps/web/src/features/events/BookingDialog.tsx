@@ -5,12 +5,13 @@ import type { BookingDto, EventDto } from "@gather/contracts";
 import { api, ApiError } from "../../lib/api.js";
 import { formatDateTimeIST, formatPaise, formatPrice, priceToPaise } from "../../lib/format.js";
 import { Button, Dialog } from "../../components/ui/ui.js";
+import { useAuthOptional, type BookingRecovery } from "../auth/auth-context.js";
 
 type Phase =
   | { kind: "idle" }
   | { kind: "pending" }
   | { kind: "success"; booking: BookingDto }
-  | { kind: "conflict"; message: string }
+  | { kind: "conflict"; message: string; eventUnavailable?: boolean }
   | { kind: "network"; message: string };
 
 export function BookingDialog({
@@ -27,24 +28,29 @@ export function BookingDialog({
   const queryClient = useContext(QueryClientContext);
   const [quantity, setQuantity] = useState(1);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
-  // One idempotency key per booking intent: generated when the dialog
-  // opens, retained across network retries of the same intent, replaced
-  // only for a genuinely new intent (after a stock conflict or reopen).
-  const keyRef = useRef<string>(crypto.randomUUID());
+  const fallbackRecovery = useRef(new Map<string, BookingRecovery>());
+  const recovery = useAuthOptional()?.bookingRecovery ?? fallbackRecovery.current;
+  const inFlight = useRef(false);
+  const eventId = event?.id;
 
   useEffect(() => {
-    if (open) {
-      keyRef.current = crypto.randomUUID();
-      setQuantity(1);
-      setPhase({ kind: "idle" });
+    if (open && eventId) {
+      const unresolved = recovery.get(eventId);
+      setQuantity(unresolved?.tickets ?? 1);
+      setPhase(unresolved ? { kind: "network", message: unresolved.message } : { kind: "idle" });
     }
-  }, [open, event?.id]);
+  }, [open, eventId, recovery]);
 
   if (!event) return null;
 
+  const unresolved = recovery.get(event.id);
   const max = Math.max(1, event.availableSeats);
-  const clampedQty = Math.min(quantity, max);
+  const clampedQty = unresolved?.tickets ?? Math.min(quantity, max);
   const pending = phase.kind === "pending";
+  const quantityLocked = pending || unresolved !== undefined;
+  const cannotStartNewBooking = !unresolved && (
+    event.availableSeats === 0 || (phase.kind === "conflict" && phase.eventUnavailable)
+  );
   const unitPaise = priceToPaise(event.ticketPrice);
 
   const invalidate = () => {
@@ -55,25 +61,28 @@ export function BookingDialog({
   };
 
   const confirm = async () => {
+    if (inFlight.current || cannotStartNewBooking) return;
+    inFlight.current = true;
+    const intent = unresolved ?? { key: crypto.randomUUID(), tickets: clampedQty };
     setPhase({ kind: "pending" });
     try {
-      const booking = await api.book(event.id, clampedQty, keyRef.current);
+      const booking = await api.book(event.id, intent.tickets, intent.key);
+      recovery.delete(event.id);
       setPhase({ kind: "success", booking });
       invalidate();
       onBooked?.(booking);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        // Seats moved: refresh availability and start a fresh intent.
-        keyRef.current = crypto.randomUUID();
-        invalidate();
-        setPhase({ kind: "conflict", message: err.message });
-      } else if (err instanceof ApiError && err.status === 503) {
-        setPhase({ kind: "network", message: err.message });
-      } else if (err instanceof ApiError && err.isNetworkError) {
-        setPhase({ kind: "network", message: err.message });
+      const message = err instanceof ApiError ? err.message : "Booking failed. Please try again.";
+      if (!(err instanceof ApiError) || err.isNetworkError || err.status >= 500) {
+        recovery.set(event.id, { ...intent, message });
+        setPhase({ kind: "network", message });
       } else {
-        setPhase({ kind: "conflict", message: err instanceof ApiError ? err.message : "Booking failed. Please try again." });
+        recovery.delete(event.id);
+        if (err.status === 409 || err.status === 404) invalidate();
+        setPhase({ kind: "conflict", message, eventUnavailable: err.status === 404 || err.code === "EVENT_ALREADY_STARTED" });
       }
+    } finally {
+      inFlight.current = false;
     }
   };
 
@@ -82,11 +91,13 @@ export function BookingDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange} title={phase.kind === "success" ? "Booking confirmed" : "Book tickets"}>
+    <Dialog open={open} onOpenChange={handleOpenChange} title={phase.kind === "success" ? (phase.booking.status === "CANCELLED" ? "Booking cancelled" : "Booking confirmed") : "Book tickets"}>
       {phase.kind === "success" ? (
         <div className="space-y-3">
           <p className="text-sm text-muted">
-            Your reservation is confirmed — no payment is taken by Gather. Show this booking in My bookings.
+            {phase.booking.status === "CANCELLED"
+              ? "This reservation was cancelled. You can find it in My bookings."
+              : "Your reservation is confirmed. You can find it in My bookings. Gather does not take payment."}
           </p>
           <dl className="space-y-1 rounded-lg bg-paper p-3 text-sm">
             <div className="flex justify-between"><dt className="text-muted">Booking ID</dt><dd className="font-mono font-semibold">{phase.booking.id}</dd></div>
@@ -113,7 +124,7 @@ export function BookingDialog({
               <Button
                 variant="outline"
                 aria-label="Fewer tickets"
-                disabled={pending || clampedQty <= 1}
+                disabled={quantityLocked || clampedQty <= 1}
                 onClick={() => setQuantity((q) => Math.max(1, Math.min(q, max) - 1))}
                 className="min-w-11 px-0 text-lg"
               >
@@ -123,9 +134,9 @@ export function BookingDialog({
                 id="booking-qty"
                 type="number"
                 min={1}
-                max={event.availableSeats}
+                max={unresolved?.tickets ?? event.availableSeats}
                 value={clampedQty}
-                disabled={pending}
+                disabled={quantityLocked}
                 onChange={(e) => {
                   const v = Number(e.target.value);
                   if (Number.isFinite(v)) setQuantity(Math.max(1, Math.min(Math.trunc(v) || 1, max)));
@@ -135,7 +146,7 @@ export function BookingDialog({
               <Button
                 variant="outline"
                 aria-label="Increase tickets"
-                disabled={pending || clampedQty >= max}
+                disabled={quantityLocked || clampedQty >= max}
                 onClick={() => setQuantity((q) => Math.min(Math.max(q, 1) + 1, max))}
                 className="min-w-11 px-0 text-lg"
               >
@@ -156,7 +167,7 @@ export function BookingDialog({
 
           {phase.kind === "conflict" ? (
             <p role="alert" className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm font-medium text-danger">
-              {phase.message} Availability has been refreshed — choose your tickets again.
+              {phase.message}
             </p>
           ) : null}
           {phase.kind === "network" ? (
@@ -167,7 +178,7 @@ export function BookingDialog({
 
           <div className="flex gap-2">
             <Button variant="outline" className="flex-1" disabled={pending} onClick={onClose}>Cancel</Button>
-            <Button className="flex-1" disabled={pending || event.availableSeats === 0} onClick={() => void confirm()}>
+            <Button className="flex-1" disabled={pending || cannotStartNewBooking} onClick={() => void confirm()}>
               {pending ? "Booking…" : phase.kind === "network" ? "Retry booking" : "Confirm booking"}
             </Button>
           </div>

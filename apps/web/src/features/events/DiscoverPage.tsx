@@ -205,7 +205,11 @@ export function DiscoverPage() {
 
       <p className="sr-only">{CATEGORY_LABELS.CONCERT}</p>
 
-      <BookingDialog event={bookingEvent} open={bookingEvent !== null} onClose={() => setBookingEvent(null)} />
+      <BookingDialog
+        event={data?.items.find(({ id }) => id === bookingEvent?.id) ?? bookingEvent}
+        open={bookingEvent !== null}
+        onClose={() => setBookingEvent(null)}
+      />
     </main>
   );
 }
