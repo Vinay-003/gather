@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import request from "supertest";
 import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
 import { makeApp, makePool, resetDb, TEST_JWT_SECRET } from "./helpers.js";
 import type { Pool } from "../src/infrastructure/db/pool.js";
 import { BookingsRepository } from "../src/modules/bookings/repository.js";
@@ -227,12 +228,13 @@ describe("concurrency (real PostgreSQL, independent connections)", () => {
   it("rollback: failure after the seat decrement leaves seats and bookings unchanged", async () => {
     const eventId = await makeEvent({ availableSeats: 5 });
     const user = await makeUser("rollback@example.com");
+    const key = randomUUID();
     const original = BookingsRepository.prototype.insert;
     BookingsRepository.prototype.insert = async () => {
       throw new Error("injected failure after decrement");
     };
     try {
-      const res = await book(appA, user, eventId);
+      const res = await book(appA, user, eventId, 1, key);
       expect(res.status).toBe(500);
     } finally {
       BookingsRepository.prototype.insert = original;
@@ -240,6 +242,9 @@ describe("concurrency (real PostgreSQL, independent connections)", () => {
     const inv = await invariant(eventId);
     expect(inv.available).toBe(5);
     expect(inv.confirmed).toBe(0);
+    const retry = await book(appB, user, eventId, 1, key);
+    expect(retry.status).toBe(201);
+    expect(await invariant(eventId)).toEqual({ available: 4, capacity: 5, confirmed: 1 });
   });
 
   it("booking blocked on the event lock past start time rejects after release (DB clock)", async () => {
@@ -326,6 +331,35 @@ describe("concurrency (real PostgreSQL, independent connections)", () => {
       expect(next.rows[0]!.pid).not.toBe(oldPid);
     } finally {
       await singleClientPool.end();
+    }
+  });
+
+  it("rolls back the losing decrement when both events reach the per-user key insert", async () => {
+    const user = await makeUser("cross-event-collision@example.com");
+    const events = [await makeEvent({ availableSeats: 5 }), await makeEvent({ availableSeats: 5 })] as const;
+    const key = randomUUID();
+    const insert = BookingsRepository.prototype.insert;
+    let arrive = 0;
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    const injected = vi.spyOn(BookingsRepository.prototype, "insert").mockImplementation(async function (this: BookingsRepository, ...args) {
+      if (++arrive === 2) release();
+      await Promise.race([barrier, wait(2_000, undefined, { ref: false }).then(() => { throw new Error("Both inserts did not arrive"); })]);
+      return insert.apply(this, args);
+    });
+    try {
+      const responses = await Promise.all([
+        book(appA, user, events[0], 2, key),
+        book(appB, user, events[1], 2, key),
+      ]);
+      expect(injected).toHaveBeenCalledTimes(2);
+      expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
+      const loser = responses.findIndex(({ status }) => status === 409);
+      expect(responses[loser]?.body.error.code).toBe("IDEMPOTENCY_CONFLICT");
+      expect(await invariant(events[loser]!)).toEqual({ available: 5, capacity: 5, confirmed: 0 });
+      expect(await invariant(events[1 - loser]!)).toEqual({ available: 3, capacity: 5, confirmed: 2 });
+    } finally {
+      injected.mockRestore();
     }
   });
 

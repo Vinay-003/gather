@@ -48,7 +48,7 @@ export function isLockTimeout(err: unknown): boolean {
  *  statement timeout (57014), too many connections (53300), and local
  *  pool-acquisition timeouts from node-postgres. */
 export function isTransientDbError(err: unknown): boolean {
-  if (err instanceof Error && /timeout expired|query read timeout|^connection terminated(?: unexpectedly)?$/i.test(err.message)) return true;
+  if (err instanceof Error && /timeout expired|^timeout exceeded when trying to connect$|query read timeout|^connection terminated(?: unexpectedly)?$/i.test(err.message)) return true;
   if (typeof err !== "object" || err === null) return false;
   const { code } = err as { code?: string };
   if (!code) return false;
