@@ -219,6 +219,28 @@ describe("GET /api/events and search", () => {
     expect(badPage.status).toBe(400);
   });
 
+  it("includes the start instant and excludes the end instant when name and venue filters also match", async () => {
+    const auth = { Authorization: `Bearer ${await adminToken()}` };
+    const startsAt = future(5);
+    const endsAt = future(6);
+    for (const overrides of [
+      { code: "START", name: "New Year Concert", venue: "Main Hall", startsAt, ticketPrice: "0" },
+      { code: "END", name: "New Year Concert", venue: "Main Hall", startsAt: endsAt, ticketPrice: "0" },
+      { code: "OTHER-VENUE", name: "New Year Concert", venue: "Other Hall", startsAt, ticketPrice: "0" },
+      { code: "OTHER-NAME", name: "Winter Show", venue: "Main Hall", startsAt, ticketPrice: "0" },
+      { code: "PAID", name: "New Year Concert", venue: "Main Hall", startsAt, ticketPrice: "0.01" },
+    ]) {
+      expect((await request(app).post("/api/events").set(auth).send(eventBody(overrides))).status).toBe(201);
+    }
+    const result = await request(app)
+      .get("/api/events/search")
+      .query({ name: "concert", venue: "main", from: startsAt, to: endsAt, maxPrice: "0" })
+      .set(auth);
+    expect(result.status).toBe(200);
+    expect(result.body.total).toBe(1);
+    expect(result.body.items).toEqual([expect.objectContaining({ code: "START", ticketPrice: "0.00" })]);
+  });
+
   it("gets one event by id; invalid UUID is 400; missing is 404", async () => {
     const auth = await seedEvents();
     const list = await request(app).get("/api/events").set(auth);
@@ -285,6 +307,25 @@ describe("admin update / add-seats / delete", () => {
       (await request(app).post(`/api/events/${created.body.id}/add-seats`).set(auth).send({ seats: 0 }))
         .status,
     ).toBe(400);
+  });
+
+  it("accepts the maximum capacity and rejects an increase without changing inventory", async () => {
+    const auth = { Authorization: `Bearer ${await adminToken()}` };
+    const created = await request(app)
+      .post("/api/events")
+      .set(auth)
+      .send(eventBody({ availableSeats: 999_999 }));
+    expect(created.status).toBe(201);
+    const url = `/api/events/${created.body.id}`;
+    const maximum = await request(app).post(`${url}/add-seats`).set(auth).send({ seats: 1 });
+    expect(maximum.status).toBe(200);
+    expect(maximum.body).toMatchObject({ capacity: 1_000_000, availableSeats: 1_000_000 });
+    const rejected = await request(app).post(`${url}/add-seats`).set(auth).send({ seats: 1 });
+    expect(rejected.status).toBe(400);
+    expect(rejected.body.error.message).toMatch(/capacity.*maximum/i);
+    const current = await request(app).get(url).set(auth);
+    expect(current.status).toBe(200);
+    expect(current.body).toMatchObject({ capacity: 1_000_000, availableSeats: 1_000_000 });
   });
 
   it("delete soft-deletes: 204, then 404s, excluded from lists, code not reusable", async () => {
