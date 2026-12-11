@@ -1,40 +1,28 @@
 # AI conversation history
 
-Per the assessment: every AI session used on this assessment must be
-included here exactly as exported by the tool (or as a share link),
-unmodified except for redacting credentials, personal information and
-local paths. Summaries are not acceptable.
+The assessment requires the AI histories used for this project to be included
+as tool exports or accessible share links. Export contents are preserved,
+except for local machine paths redacted as `<LOCAL_USER_HOME>` or
+`<LOCAL_REPO>`.
 
 ## Sessions
 
-1. **Implementation session (this repository)** — Muse Ember 1.1 Free
-   via OpenCode desktop, started 2026-12-11, session
-   `ses_d9e40f53affeNtwSF0jcCI3HLt`.
-   **Export status: PENDING HUMAN ACTION.** The agent attempted
-   `opencode export <sessionID> --sanitize` from the CLI on 2026-12-11;
-   the CLI database does not contain the desktop app's live session
-   ("Session not found"), so the export must be done from the OpenCode
-   desktop UI (export/share for this session) after the session ends.
-   Suggested command once the session is in the CLI database:
-   `opencode export ses_d9e40f53affeNtwSF0jcCI3HLt --sanitize > prompts/opencode-session-2026-12-11.json`
-   (`--sanitize` redacts credentials/transcript secrets, which the
-   assessment permits.) Do not substitute this note for the export.
-2. **Planning session** — the conversation that produced the
-   `incubyte-plan` documents (START.md, 01–05). Also to be exported
-   unchanged by the human (tool export or share link).
+1. **OpenCode implementation** — [opencode-implementation.json](./opencode-implementation.json)
+   is the supplied OpenCode export for session
+   `ses_d9e40f53affeNtwSF0jcCI3HLt`, titled “Gather event ticket booking
+   implementation”. It contains 431 messages and records a successful
+   outcome. The user's local paths were redacted; no other transcript
+   content was intentionally changed.
+2. **ChatGPT planning and audit** — the [public shared conversation](https://chatgpt.com/share/6b1c9833-1790-83e8-ba6f-ae069cb0e039)
+   was opened and verified accessible without login on 2026-12-12. It
+   contains the implementation planning discussion and subsequent audit
+   requests and findings.
+3. **Codex project and audit** — [codex-session.md](./codex-session.md) is
+   the Markdown conversation record supplied by the project owner. Local
+   home paths were redacted. It covers the project work through the coverage
+   CI result for commit `c9e22d7`.
 
-3. **Codex session — Graphify mapping, independent audit and corrections.**
-   **Pending.** Export this complete Codex conversation after the audit,
-   or record an accessible reviewer share link after approving publication.
-   The mapping and implementation appear in this same conversation.
-
-On 2026-12-11, the audit repeated the sanitized OpenCode CLI export.
-The CLI returned “Session not found” and produced no transcript. Open
-the original session in OpenCode Desktop and use its Export action.
-Save that export as `prompts/opencode-implementation.json`. For the
-planning session, open the original ChatGPT conversation and use its
-export or share action. Verify that every supplied file or share link
-includes the full conversation.
-
-The assessment remains blocked until all three originals are present
-and verified. Include any additional assessment sessions if more work is done.
+The supplied Codex record ends before the current AI-history setup and merge
+work. Export the completed Codex conversation after this work and replace
+`codex-session.md` before treating the repository's AI-history disclosure as
+final. Do not replace the tool export with a summary.
