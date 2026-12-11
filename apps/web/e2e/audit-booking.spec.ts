@@ -76,6 +76,7 @@ test("lost response after commit preserves the exact order across dialog reopen"
   );
   await page.getByRole("button", { name: "Confirm booking" }).click();
   await expect(page.getByRole("button", { name: "Retry booking" })).toBeVisible();
+  await expect(page.getByRole("dialog").getByText(/reservation confirmed/i)).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("network-recovery.png") });
   expect(firstId).toBeTruthy();
   await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
