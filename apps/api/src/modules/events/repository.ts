@@ -95,13 +95,14 @@ export class EventsRepository {
   async create(
     executor: Executor,
     input: { code: string; name: string; venue: string; category: EventCategory; startsAt: Date; pricePaise: bigint; availableSeats: number; description: string },
-  ): Promise<EventRecord> {
+  ): Promise<EventRecord | null> {
     const r = await executor.query<EventRow>(
       `INSERT INTO events (code,name,venue,category,starts_at,price_paise,capacity,available_seats,description)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8) RETURNING ${COLUMNS}`,
+       SELECT $1,$2,$3,$4,$5,$6,$7,$7,$8
+       WHERE $5::timestamptz > clock_timestamp() RETURNING ${COLUMNS}`,
       [input.code, input.name, input.venue, input.category, input.startsAt, input.pricePaise.toString(), input.availableSeats, input.description],
     );
-    return mapEventRow(r.rows[0]!);
+    return r.rows[0] ? mapEventRow(r.rows[0]) : null;
   }
 
   async findById(id: string, executor: Executor = this.pool): Promise<EventRecord | null> {
@@ -147,22 +148,22 @@ export class EventsRepository {
     client: PoolClient,
     id: string,
     input: { code: string; name: string; venue: string; category: EventCategory; startsAt: Date; pricePaise: bigint; description: string },
-  ): Promise<EventRecord> {
+  ): Promise<EventRecord | null> {
     const r = await client.query<EventRow>(
       `UPDATE events SET code=$2,name=$3,venue=$4,category=$5,starts_at=$6,price_paise=$7,description=$8,updated_at=clock_timestamp()
-       WHERE id=$1 RETURNING ${COLUMNS}`,
+       WHERE id=$1 AND least(starts_at, $6::timestamptz) > clock_timestamp() RETURNING ${COLUMNS}`,
       [id, input.code, input.name, input.venue, input.category, input.startsAt, input.pricePaise.toString(), input.description],
     );
-    return mapEventRow(r.rows[0]!);
+    return r.rows[0] ? mapEventRow(r.rows[0]) : null;
   }
 
-  async addSeats(client: PoolClient, id: string, seats: number): Promise<EventRecord> {
+  async addSeats(client: PoolClient, id: string, seats: number): Promise<EventRecord | null> {
     const r = await client.query<EventRow>(
       `UPDATE events SET capacity = capacity + $2, available_seats = available_seats + $2, updated_at = clock_timestamp()
-       WHERE id = $1 RETURNING ${COLUMNS}`,
+       WHERE id = $1 AND starts_at > clock_timestamp() RETURNING ${COLUMNS}`,
       [id, seats],
     );
-    return mapEventRow(r.rows[0]!);
+    return r.rows[0] ? mapEventRow(r.rows[0]) : null;
   }
 
   /** Guarded decrement: only rows still future with enough seats move.
