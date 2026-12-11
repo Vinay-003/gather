@@ -104,7 +104,6 @@ describe("POST /api/events/:id/book", () => {
   });
 
   it("rejects booking a past event and a missing event", async () => {
-    const auth = await adminAuth();
     const customer = await registerToken("cust@example.com");
     const inserted = await pool.query<{ id: string }>(
       "INSERT INTO events (code,name,venue,category,starts_at,price_paise,capacity,available_seats) VALUES ('BK-PAST','Old','Hall','OTHER',clock_timestamp() - interval '1 minute',10000,10,10) RETURNING id",
