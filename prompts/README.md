@@ -23,6 +23,18 @@ local paths. Summaries are not acceptable.
    `incubyte-plan` documents (START.md, 01–05). Also to be exported
    unchanged by the human (tool export or share link).
 
-Until both exports land here, the AI-history requirement is honestly
-incomplete. Everything else in this repository (code, tests, commits)
-was produced in session 1 above.
+3. **Codex session — Graphify mapping, independent audit and corrections.**
+   **Pending.** Export this complete Codex conversation after the audit,
+   or record an accessible reviewer share link after approving publication.
+   The mapping and implementation appear in this same conversation.
+
+On 2026-12-11, the audit repeated the sanitized OpenCode CLI export.
+The CLI returned “Session not found” and produced no transcript. Open
+the original session in OpenCode Desktop and use its Export action.
+Save that export as `prompts/opencode-implementation.json`. For the
+planning session, open the original ChatGPT conversation and use its
+export or share action. Verify that every supplied file or share link
+includes the full conversation.
+
+The assessment remains blocked until all three originals are present
+and verified. Include any additional assessment sessions if more work is done.

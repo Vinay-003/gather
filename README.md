@@ -119,6 +119,8 @@ corepack pnpm --filter @gather/web exec playwright test --headed
 # Everything
 corepack pnpm run typecheck
 corepack pnpm -r run build
+corepack pnpm lint
+corepack pnpm format:check
 ```
 
 Latest results, coverage and the race-test evidence:
@@ -199,13 +201,21 @@ Full contract: Swagger UI at `/api/docs` on the API host.
   exactly on the API.
 - **CI/CD:** GitHub Actions on push/PR (frozen install, typecheck,
   build, API tests with coverage on a Postgres 16 service, web tests,
-  Playwright Chromium). Deploys follow green `main` (Render
-  auto-deploy; Vercel production deploy of this commit).
+  Playwright Chromium). The audit candidate adds lint and format checks.
+  Its GitHub Actions run and production release await authorization.
+  The URLs above refer to the previously deployed baseline.
 
 ## My AI Usage
 
 Tools used:
 
+- **Codex** — mapped the implementation with local Graphify extraction,
+  audited a separate checkout, ran real PostgreSQL and headed Chromium
+  tests, wrote regressions before fixing verified defects, and updated
+  dependencies. The audit found cases missing from the original suites,
+  including a cancellation cutoff race and a lost booking response.
+  The [independent audit](docs/testing/independent-audit.md) records the
+  evidence. The full Codex conversation is listed for export below.
 - **Muse Ember 1.1 Free, via OpenCode** — the agent that executed
   this implementation inside the session whose export belongs in
   `prompts/` (see below).
