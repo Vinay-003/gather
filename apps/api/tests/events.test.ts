@@ -55,6 +55,38 @@ function eventBody(overrides: Record<string, unknown> = {}) {
 }
 
 describe("POST /api/events", () => {
+  it("rejects a price one paise above the limit and accepts the exact maximum", async () => {
+    const auth = { Authorization: `Bearer ${await adminToken()}` };
+    const event = eventBody({ ticketPrice: "1000000.01" });
+    const rejected = await request(app).post("/api/events").set(auth).send(event);
+    expect(rejected.status).toBe(400);
+    expect(rejected.body.error.code).toBe("VALIDATION_ERROR");
+
+    const accepted = await request(app)
+      .post("/api/events")
+      .set(auth)
+      .send({ ...event, ticketPrice: "1000000.00" });
+    expect(accepted.status).toBe(201);
+    expect(accepted.body.ticketPrice).toBe("1000000.00");
+  });
+
+  it("rejects zero initial seats without creating an event, then accepts one seat", async () => {
+    const token = await adminToken();
+    const event = eventBody({ availableSeats: 0 });
+    const auth = { Authorization: `Bearer ${token}` };
+
+    const rejected = await request(app).post("/api/events").set(auth).send(event);
+    expect(rejected.status).toBe(400);
+    expect(rejected.body.error.code).toBe("VALIDATION_ERROR");
+
+    const accepted = await request(app)
+      .post("/api/events")
+      .set(auth)
+      .send({ ...event, availableSeats: 1 });
+    expect(accepted.status).toBe(201);
+    expect(accepted.body).toMatchObject({ capacity: 1, availableSeats: 1 });
+  });
+
   it("admin creates an event; capacity equals availableSeats; code is uppercased", async () => {
     const token = await adminToken();
     const res = await request(app)
@@ -256,6 +288,23 @@ describe("GET /api/events and search", () => {
 });
 
 describe("admin update / add-seats / delete", () => {
+  it("rejects an update above the price limit without changing the stored price", async () => {
+    const auth = { Authorization: `Bearer ${await adminToken()}` };
+    const event = eventBody({ ticketPrice: "1000000.00" });
+    const created = await request(app).post("/api/events").set(auth).send(event);
+    expect(created.status).toBe(201);
+
+    const path = `/api/events/${created.body.id}`;
+    const rejected = await request(app)
+      .put(path)
+      .set(auth)
+      .send(updateBody({ code: event.code, ticketPrice: "1000000.01" }));
+    expect(rejected.status).toBe(400);
+    expect(rejected.body.error.code).toBe("VALIDATION_ERROR");
+    const stored = await request(app).get(path).set(auth);
+    expect(stored.body.ticketPrice).toBe("1000000.00");
+  });
+
   it("admin updates an event; code collisions are 409; customers cannot update", async () => {
     const token = await adminToken();
     const auth = { Authorization: `Bearer ${token}` };

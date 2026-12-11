@@ -5,8 +5,9 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import {
+  createEventSchema,
   EVENT_CATEGORIES,
-  priceStringSchema,
+  ticketPriceSchema,
   type CreateEventInput,
   type EventCategory,
 } from "@gather/contracts";
@@ -21,9 +22,12 @@ const formSchema = z.object({
   venue: z.string().trim().min(1, "Venue is required").max(160),
   category: z.enum(EVENT_CATEGORIES),
   startsAtLocal: z.string().min(1, "Date and time are required"),
-  ticketPrice: priceStringSchema,
+  ticketPrice: ticketPriceSchema,
   availableSeats: z.number().int().min(0).max(1_000_000),
   description: z.string().max(1000).optional(),
+});
+const createFormSchema = formSchema.extend({
+  availableSeats: createEventSchema.shape.availableSeats,
 });
 type FormValues = z.infer<typeof formSchema>;
 
@@ -44,7 +48,7 @@ export function EventFormPage({ mode }: { mode: "new" | "edit" }) {
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
+    resolver: zodResolver(mode === "new" ? createFormSchema : formSchema),
     ...(mode === "edit" && eventQuery.data
       ? {
           values: {
@@ -186,7 +190,7 @@ export function EventFormPage({ mode }: { mode: "new" | "edit" }) {
               <Input
                 {...control}
                 type="number"
-                min={0}
+                min={1}
                 {...register("availableSeats", { valueAsNumber: true })}
               />
             )}
