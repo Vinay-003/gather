@@ -93,6 +93,9 @@ async function request<T>(path: string, init: RequestInit & { skipUnauthorized?:
     }
     throw new ApiError(res.status, code, messageForCode(code) ?? message, envelope?.details);
   }
+  if (body === null) {
+    throw new ApiError(0, "NETWORK_ERROR", "Gather did not return a complete response. Please retry.");
+  }
   return body as T;
 }
 
