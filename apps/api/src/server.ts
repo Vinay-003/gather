@@ -32,7 +32,7 @@ const config = loadConfig({
     (process.env.NODE_ENV === "production" ? undefined : "dev-only-secret-not-for-production-32ch"),
 });
 
-const pool = createPool(config.databaseUrl, config.dbPoolMax);
+const pool = createPool(config.databaseUrl, config.dbPoolMax, "runtime");
 const app = createApp({ config, pool });
 
 const server = app.listen(config.port, () => {
