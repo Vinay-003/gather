@@ -1,10 +1,12 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
 import { makeApp, makePool, resetDb, TEST_JWT_SECRET } from "./helpers.js";
 import type { Pool } from "../src/infrastructure/db/pool.js";
 import { BookingsRepository } from "../src/modules/bookings/repository.js";
+import { EventsRepository } from "../src/modules/events/repository.js";
+import { withTransaction, type PoolClient } from "../src/infrastructure/db/pool.js";
 
 const SECRET = TEST_JWT_SECRET;
 const DUMMY_HASH = "$argon2id$v=19$m=19456,t=2,p=1$RohZvMR3tKlsk1siSlB6cA$uOPjg0edIs6eZo+NSUcuKURk/RRE1b8mncS8ztsIO3c";
@@ -37,6 +39,13 @@ function tokenFor(userId: string): string {
     subject: userId,
     expiresIn: 1800,
   });
+}
+
+async function waitUntilEventStarts(client: PoolClient, eventId: string) {
+  await client.query(
+    "SELECT pg_sleep(GREATEST(0, extract(epoch FROM starts_at - clock_timestamp())) + 0.01) FROM events WHERE id = $1",
+    [eventId],
+  );
 }
 
 async function makeUser(email: string): Promise<string> {
@@ -251,4 +260,72 @@ describe("concurrency (real PostgreSQL, independent connections)", () => {
     expect(res.status).toBe(409);
     expect((await invariant(eventId)).available).toBe(5);
   }, 30_000);
+
+  it("reports the event cutoff when the guarded decrement rejects an otherwise valid booking", async () => {
+    const user = await makeUser("decrement-cutoff@example.com");
+    const { rows } = await pool.query<{ starts_at: Date }>(
+      "SELECT clock_timestamp() + interval '2 seconds' AS starts_at",
+    );
+    const eventId = await makeEvent({ availableSeats: 5, startsAt: rows[0]!.starts_at });
+    const decrement = EventsRepository.prototype.decrementIfAvailable;
+    const pause = vi.spyOn(EventsRepository.prototype, "decrementIfAvailable").mockImplementationOnce(async function (this: EventsRepository, client, id, tickets) {
+      await waitUntilEventStarts(client, id);
+      return decrement.call(this, client, id, tickets);
+    });
+    try {
+      const response = await book(appA, user, eventId);
+      expect(pause).toHaveBeenCalledOnce();
+      expect(response.status).toBe(409);
+      expect(response.body.error.code).toBe("EVENT_ALREADY_STARTED");
+      expect(await invariant(eventId)).toEqual({ available: 5, capacity: 5, confirmed: 0 });
+    } finally {
+      pause.mockRestore();
+    }
+  });
+
+  it("rejects cancellation when the event starts after validation but before the status write", async () => {
+    const user = await makeUser("cancel-write-cutoff@example.com");
+    const eventId = await makeEvent({ availableSeats: 5 });
+    const booking = await book(appA, user, eventId, 2);
+    expect(booking.status).toBe(201);
+    await pool.query("UPDATE events SET starts_at = clock_timestamp() + interval '2 seconds' WHERE id = $1", [eventId]);
+
+    const cancel = BookingsRepository.prototype.markCancelled;
+    const pause = vi.spyOn(BookingsRepository.prototype, "markCancelled").mockImplementationOnce(async function (this: BookingsRepository, ...args) {
+      await waitUntilEventStarts(args[0], eventId);
+      return cancel.apply(this, args);
+    });
+    try {
+      const response = await request(appB)
+        .post(`/api/bookings/${booking.body.id}/cancel`)
+        .set("Authorization", `Bearer ${tokenFor(user)}`)
+        .send({});
+      expect(pause).toHaveBeenCalledOnce();
+      expect(response.status).toBe(409);
+      expect(response.body.error.code).toBe("EVENT_ALREADY_STARTED");
+      expect(await invariant(eventId)).toEqual({ available: 3, capacity: 5, confirmed: 2 });
+    } finally {
+      pause.mockRestore();
+    }
+  });
+
+  it("discards a client after a failed rollback and preserves the original error", async () => {
+    const singleClientPool = makePool(1);
+    const initialError = new Error("application operation failed");
+    let oldPid: number | undefined;
+    try {
+      await expect(withTransaction(singleClientPool, async (client) => {
+        const { rows } = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+        oldPid = rows[0]!.pid;
+        vi.spyOn(client, "query").mockImplementationOnce(() => {
+          throw new Error("injected rollback failure");
+        });
+        throw initialError;
+      })).rejects.toBe(initialError);
+      const next = await singleClientPool.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      expect(next.rows[0]!.pid).not.toBe(oldPid);
+    } finally {
+      await singleClientPool.end();
+    }
+  });
 });
