@@ -27,6 +27,7 @@ export async function withTransaction<T>(
   work: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
   const client = await pool.connect();
+  let discard = false;
   try {
     // One round trip: begin + transaction-local timeouts (literal SQL only).
     await client.query("BEGIN; SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '8s'");
@@ -37,10 +38,10 @@ export async function withTransaction<T>(
     try {
       await client.query("ROLLBACK");
     } catch {
-      /* connection may already be broken; release discards it */
+      discard = true;
     }
     throw err;
   } finally {
-    client.release();
+    client.release(discard);
   }
 }

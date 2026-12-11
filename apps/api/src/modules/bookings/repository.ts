@@ -135,13 +135,17 @@ export class BookingsRepository {
     return { items: r.rows, total: Number(totalResult.rows[0]!.c) };
   }
 
-  async markCancelled(client: PoolClient, id: string): Promise<Date> {
+  async markCancelled(client: PoolClient, id: string): Promise<Date | null> {
     const r = await client.query<{ cancelled_at: Date }>(
-      "UPDATE bookings SET status='CANCELLED', cancelled_at=clock_timestamp() WHERE id=$1 AND status='CONFIRMED' RETURNING cancelled_at",
+      `WITH cutoff AS MATERIALIZED (SELECT clock_timestamp() AS cancelled_at)
+       UPDATE bookings AS b SET status = 'CANCELLED', cancelled_at = cutoff.cancelled_at
+       FROM events AS e, cutoff
+       WHERE b.id = $1 AND b.status = 'CONFIRMED' AND e.id = b.event_id
+         AND cutoff.cancelled_at < e.starts_at
+       RETURNING b.cancelled_at`,
       [id],
     );
-    if (r.rowCount === 0 || !r.rows[0]) throw new Error("Booking was not CONFIRMED at cancellation time");
-    return r.rows[0].cancelled_at;
+    return r.rows[0]?.cancelled_at ?? null;
   }
 
   async countAll(): Promise<number> {
