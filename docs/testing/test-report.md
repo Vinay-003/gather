@@ -1,5 +1,17 @@
 # Test report
 
+## Coverage follow-up
+
+On Node 22.22.2 and PostgreSQL 16.16, the API coverage suite passed
+**74 tests** with **92.16% lines** (565/613) and **84.50% branches**
+(338/400). The source scope is unchanged. Vitest now enforces the
+85% line and 80% branch minimums in the existing CI coverage step.
+
+The added cases cover startup configuration, administrator provisioning
+and repeat runs, migration rollback and retry, seed reruns after a
+customer booking, login rate-limit recovery, readiness during database
+failure, request correlation, search boundaries, and capacity limits.
+
 ## Independent audit results
 
 The clean-clone audit used Windows, Node 22.22.2, pnpm 10.15.0,

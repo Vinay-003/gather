@@ -13,6 +13,7 @@ export default defineConfig({
       include: ["src/**/*.ts", "scripts/**/*.mjs"],
       reporter: ["text", "json-summary"],
       reportsDirectory: "./coverage",
+      thresholds: { lines: 85, branches: 80 },
     },
   },
 });

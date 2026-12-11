@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import jwt from "jsonwebtoken";
 import { makeApp, makePool, resetDb, TEST_JWT_SECRET } from "./helpers.js";
@@ -108,6 +108,32 @@ describe("POST /api/auth/login", () => {
       .send({ email: "ghost@example.com", password: "whatever-12345" });
     expect(unknown.status).toBe(401);
     expect(unknown.body.error.code).toBe("INVALID_CREDENTIALS");
+  });
+
+  it("limits repeated malformed attempts for the same email and accepts a valid login after the window", async () => {
+    expect((await request(app).post("/api/auth/register").send(validUser)).status).toBe(201);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      for (let i = 0; i < 19; i++) {
+        const email = i % 2 ? validUser.email : "  ASHA@EXAMPLE.COM ";
+        const bad = await request(app).post("/api/auth/login").send({ email });
+        expect(bad.status).toBe(400);
+        expect(bad.body.error.code).toBe("VALIDATION_ERROR");
+      }
+      const credentials = { email: validUser.email, password: validUser.password };
+      const limited = await request(app).post("/api/auth/login").send(credentials);
+      expect(limited.status).toBe(429);
+      expect(limited.body.error.code).toBe("RATE_LIMITED");
+      expect(limited.headers["retry-after"]).toBe("60");
+
+      clock.mockReturnValue(start + 15 * 60_000);
+      const allowed = await request(app).post("/api/auth/login").send(credentials);
+      expect(allowed.status).toBe(200);
+      expect(allowed.body.user.email).toBe(validUser.email);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 
