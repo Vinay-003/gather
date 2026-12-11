@@ -38,24 +38,16 @@ export async function runMigrations(pool: Pool): Promise<string[]> {
   }
 }
 
-// CLI entry: `pnpm db:migrate` (uses MIGRATION_DATABASE_URL, falling back
-// to DATABASE_URL, then the local root .env password for dev).
-import { existsSync as _existsSync, readFileSync as _readFileSync } from "node:fs";
-import { createPool as _createPool } from "./pool.js";
+// CLI entry. Prefer the migration connection when it is configured.
+import { loadWorkspaceEnv } from "../../config/local-env.js";
+import { createPool } from "./pool.js";
 
-const _isMain = !!process.argv[1] && /migrate\.(ts|js)$/.test(process.argv[1].replace(/\\/g, "/"));
-if (_isMain) {
-  const rootEnv = join(dirname(fileURLToPath(import.meta.url)), "../../../../../.env");
-  let url = process.env.MIGRATION_DATABASE_URL ?? process.env.DATABASE_URL;
-  if (!url && _existsSync(rootEnv)) {
-    const m = /^supabase_db_password=(.+)$/m.exec(_readFileSync(rootEnv, "utf8"));
-    if (m) {
-      const db = process.env.GATHER_DB_NAME ?? "postgres";
-      url = `postgresql://postgres.nqcexxuvcodejszdphdk:${encodeURIComponent(m[1]!.trim())}@aws-1-ap-south-1.pooler.supabase.com:5432/${db}`;
-    }
-  }
+const isMain = process.argv[1] && /migrate\.(ts|js)$/.test(process.argv[1]);
+if (isMain) {
+  loadWorkspaceEnv();
+  const url = process.env.MIGRATION_DATABASE_URL ?? process.env.DATABASE_URL;
   if (!url) throw new Error("MIGRATION_DATABASE_URL / DATABASE_URL is not set");
-  const pool = _createPool(url, 2);
+  const pool = createPool(url, 2);
   const applied = await runMigrations(pool);
   console.log(applied.length ? `Applied: ${applied.join(", ")}` : "No pending migrations");
   await pool.end();
