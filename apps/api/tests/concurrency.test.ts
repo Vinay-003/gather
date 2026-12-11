@@ -328,4 +328,75 @@ describe("concurrency (real PostgreSQL, independent connections)", () => {
       await singleClientPool.end();
     }
   });
+
+  it("rejects event creation if its proposed start passes before insertion", async () => {
+    const admin = await makeAdmin();
+    const { rows } = await pool.query<{ starts_at: Date }>(
+      "SELECT clock_timestamp() + interval '2 seconds' AS starts_at",
+    );
+    const create = EventsRepository.prototype.create;
+    const pause = vi.spyOn(EventsRepository.prototype, "create").mockImplementationOnce(async function (this: EventsRepository, executor, input) {
+      await executor.query(
+        "SELECT pg_sleep(GREATEST(0, extract(epoch FROM ($1::timestamptz - clock_timestamp()))) + 0.01)",
+        [input.startsAt],
+      );
+      return create.call(this, executor, input);
+    });
+    try {
+      const response = await request(appA).post("/api/events").set("Authorization", `Bearer ${tokenFor(admin)}`).send({
+        code: "CREATE-CUTOFF", name: "Late create", venue: "Arena", category: "CONCERT",
+        startsAt: rows[0]!.starts_at.toISOString(), ticketPrice: "20.00", availableSeats: 2,
+      });
+      expect(pause).toHaveBeenCalledOnce();
+      expect(response.status).toBe(400);
+      expect((await pool.query("SELECT id FROM events WHERE code='CREATE-CUTOFF'")).rowCount).toBe(0);
+    } finally {
+      pause.mockRestore();
+    }
+  });
+
+  it("rejects adding seats when the event starts before the inventory write", async () => {
+    const admin = await makeAdmin();
+    const { rows } = await pool.query<{ starts_at: Date }>(
+      "SELECT clock_timestamp() + interval '2 seconds' AS starts_at",
+    );
+    const eventId = await makeEvent({ availableSeats: 5, startsAt: rows[0]!.starts_at });
+    const add = EventsRepository.prototype.addSeats;
+    const pause = vi.spyOn(EventsRepository.prototype, "addSeats").mockImplementationOnce(async function (this: EventsRepository, client, id, seats) {
+      await waitUntilEventStarts(client, id);
+      return add.call(this, client, id, seats);
+    });
+    try {
+      const response = await request(appA).post(`/api/events/${eventId}/add-seats`).set("Authorization", `Bearer ${tokenFor(admin)}`).send({ seats: 2 });
+      expect(pause).toHaveBeenCalledOnce();
+      expect(response.status).toBe(400);
+      expect(await invariant(eventId)).toEqual({ available: 5, capacity: 5, confirmed: 0 });
+    } finally {
+      pause.mockRestore();
+    }
+  });
+
+  it("rejects metadata updates when the existing event starts before the write", async () => {
+    const admin = await makeAdmin();
+    const { rows } = await pool.query<{ starts_at: Date }>(
+      "SELECT clock_timestamp() + interval '2 seconds' AS starts_at",
+    );
+    const eventId = await makeEvent({ startsAt: rows[0]!.starts_at });
+    const update = EventsRepository.prototype.update;
+    const pause = vi.spyOn(EventsRepository.prototype, "update").mockImplementationOnce(async function (this: EventsRepository, client, id, input) {
+      await waitUntilEventStarts(client, id);
+      return update.call(this, client, id, input);
+    });
+    try {
+      const response = await request(appA).put(`/api/events/${eventId}`).set("Authorization", `Bearer ${tokenFor(admin)}`).send({
+        code: "EDIT-CUTOFF", name: "Late edit", venue: "Arena", category: "CONCERT",
+        startsAt: rows[0]!.starts_at.toISOString(), ticketPrice: "20.00",
+      });
+      expect(pause).toHaveBeenCalledOnce();
+      expect(response.status).toBe(400);
+      expect((await pool.query("SELECT name FROM events WHERE id=$1", [eventId])).rows[0].name).toBe("Race Event");
+    } finally {
+      pause.mockRestore();
+    }
+  });
 });
