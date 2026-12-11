@@ -1,4 +1,10 @@
-import { forwardRef, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import {
+  forwardRef,
+  useRef,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+} from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 
@@ -12,32 +18,44 @@ const variantClasses: Record<BtnVariant, string> = {
   outline: "border border-line bg-surface text-ink hover:border-pine disabled:opacity-50",
 };
 
-export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & { variant?: BtnVariant }>(
-  function Button({ variant = "primary", className = "", type = "button", ...props }, ref) {
-    return (
-      <button
-        ref={ref}
-        type={type}
-        className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed ${variantClasses[variant]} ${className}`}
-        {...props}
-      />
-    );
-  },
-);
+export const Button = forwardRef<
+  HTMLButtonElement,
+  ButtonHTMLAttributes<HTMLButtonElement> & { variant?: BtnVariant }
+>(function Button({ variant = "primary", className = "", type = "button", ...props }, ref) {
+  return (
+    <button
+      ref={ref}
+      type={type}
+      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed ${variantClasses[variant]} ${className}`}
+      {...props}
+    />
+  );
+});
 
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
-  function Input({ className = "", ...props }, ref) {
-    return (
-      <input
-        ref={ref}
-        className={`min-h-11 w-full rounded-lg border border-line bg-surface px-3 py-2 text-base text-ink placeholder:text-muted focus:border-pine ${className}`}
-        {...props}
-      />
-    );
-  },
-);
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
+  { className = "", ...props },
+  ref,
+) {
+  return (
+    <input
+      ref={ref}
+      className={`min-h-11 w-full rounded-lg border border-line bg-surface px-3 py-2 text-base text-ink placeholder:text-muted focus:border-pine ${className}`}
+      {...props}
+    />
+  );
+});
 
-export function Field({ label, error, children, htmlFor }: { label: string; error?: string | undefined; children: ReactNode; htmlFor?: string | undefined }) {
+export function Field({
+  label,
+  error,
+  children,
+  htmlFor,
+}: {
+  label: string;
+  error?: string | undefined;
+  children: ReactNode;
+  htmlFor?: string | undefined;
+}) {
   return (
     <div className="space-y-1.5">
       <label htmlFor={htmlFor} className="block text-sm font-semibold text-ink">
@@ -53,7 +71,13 @@ export function Field({ label, error, children, htmlFor }: { label: string; erro
   );
 }
 
-export function Dialog({ open, onOpenChange, title, description, children }: {
+export function Dialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  children,
+}: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
@@ -86,7 +110,11 @@ export function Dialog({ open, onOpenChange, title, description, children }: {
               ) : null}
             </div>
             <DialogPrimitive.Close asChild>
-              <button type="button" aria-label="Close dialog" className="min-h-11 min-w-11 rounded-lg p-2 text-muted hover:bg-line/60 hover:text-ink">
+              <button
+                type="button"
+                aria-label="Close dialog"
+                className="min-h-11 min-w-11 rounded-lg p-2 text-muted hover:bg-line/60 hover:text-ink"
+              >
                 <X className="h-5 w-5" aria-hidden />
               </button>
             </DialogPrimitive.Close>

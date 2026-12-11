@@ -104,7 +104,10 @@ export class EventsService {
       if (startsAt.getTime() !== existing.startsAt.getTime()) {
         const hasBookings = await this.bookingsRepo.existsConfirmedForEvent(client, id);
         if (hasBookings) {
-          throw AppError.conflict("SCHEDULE_CHANGE_RESTRICTED", "Event schedule cannot change while confirmed bookings exist");
+          throw AppError.conflict(
+            "SCHEDULE_CHANGE_RESTRICTED",
+            "Event schedule cannot change while confirmed bookings exist",
+          );
         }
       }
       try {
@@ -119,7 +122,9 @@ export class EventsService {
         });
         if (!updated) {
           throw AppError.validation(
-            existing.startsAt <= startsAt ? "Past events cannot be updated" : "Event must start in the future",
+            existing.startsAt <= startsAt
+              ? "Past events cannot be updated"
+              : "Event must start in the future",
           );
         }
         return updated;

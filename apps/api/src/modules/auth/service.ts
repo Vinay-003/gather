@@ -9,7 +9,8 @@ const ARGON_OPTS = { memoryCost: 19 * 1024, timeCost: 2, parallelism: 1 } as con
 const TOKEN_TTL_SECONDS = 30 * 60;
 // Valid argon2id hash of a throwaway password; verified against for unknown
 // emails so login timing does not reveal whether an account exists.
-const DUMMY_HASH = "$argon2id$v=19$m=19456,t=2,p=1$RohZvMR3tKlsk1siSlB6cA$uOPjg0edIs6eZo+NSUcuKURk/RRE1b8mncS8ztsIO3c";
+const DUMMY_HASH =
+  "$argon2id$v=19$m=19456,t=2,p=1$RohZvMR3tKlsk1siSlB6cA$uOPjg0edIs6eZo+NSUcuKURk/RRE1b8mncS8ztsIO3c";
 
 export interface AuthResult {
   accessToken: string;
@@ -29,17 +30,13 @@ export class AuthService {
   ) {}
 
   private sign(user: UserRecord): AuthResult {
-    const accessToken = jwt.sign(
-      { role: user.role },
-      this.config.jwtSecret,
-      {
-        algorithm: "HS256",
-        issuer: this.config.jwtIssuer,
-        audience: this.config.jwtAudience,
-        subject: user.id,
-        expiresIn: TOKEN_TTL_SECONDS,
-      },
-    );
+    const accessToken = jwt.sign({ role: user.role }, this.config.jwtSecret, {
+      algorithm: "HS256",
+      issuer: this.config.jwtIssuer,
+      audience: this.config.jwtAudience,
+      subject: user.id,
+      expiresIn: TOKEN_TTL_SECONDS,
+    });
     return { accessToken, expiresIn: TOKEN_TTL_SECONDS, user: toUserDto(user) };
   }
 
@@ -77,6 +74,11 @@ export class AuthService {
 
   async createAdmin(input: { displayName: string; email: string; password: string }): Promise<UserRecord> {
     const passwordHash = await this.hashPassword(input.password);
-    return this.repo.create({ email: input.email, displayName: input.displayName, passwordHash, role: "ADMIN" });
+    return this.repo.create({
+      email: input.email,
+      displayName: input.displayName,
+      passwordHash,
+      role: "ADMIN",
+    });
   }
 }

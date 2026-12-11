@@ -50,7 +50,12 @@ export class BookingsService {
    * idempotency replay, DB-clock cutoff, and stock; guarded decrement;
    * insert with price snapshot from the locked row. Commit before reply.
    */
-  async book(userId: string, eventId: string, tickets: number, idempotencyKey: string | null): Promise<BookOutcome> {
+  async book(
+    userId: string,
+    eventId: string,
+    tickets: number,
+    idempotencyKey: string | null,
+  ): Promise<BookOutcome> {
     const pool = this.repo.getPool();
     try {
       return await withTransaction(pool, async (client) => {
@@ -62,7 +67,10 @@ export class BookingsService {
             if (existing.eventId === eventId && existing.tickets === tickets) {
               return { booking: await this.dtoOrThrow(client, existing.id), replay: true };
             }
-            throw AppError.conflict("IDEMPOTENCY_CONFLICT", "Idempotency key was already used for a different booking");
+            throw AppError.conflict(
+              "IDEMPOTENCY_CONFLICT",
+              "Idempotency key was already used for a different booking",
+            );
           }
         }
 
@@ -104,7 +112,10 @@ export class BookingsService {
           const row = await this.repo.findDtoById(pool, existing.id);
           if (row) return { booking: toBookingDto(row), replay: true };
         }
-        throw AppError.conflict("IDEMPOTENCY_CONFLICT", "Idempotency key was already used for a different booking");
+        throw AppError.conflict(
+          "IDEMPOTENCY_CONFLICT",
+          "Idempotency key was already used for a different booking",
+        );
       }
       if (isLockTimeout(err)) throw AppError.unavailable();
       throw err;

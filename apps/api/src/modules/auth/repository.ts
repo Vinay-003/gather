@@ -19,7 +19,14 @@ interface UserRow {
 }
 
 function mapRow(r: UserRow): UserRecord {
-  return { id: r.id, email: r.email, displayName: r.display_name, passwordHash: r.password_hash, role: r.role, createdAt: r.created_at };
+  return {
+    id: r.id,
+    email: r.email,
+    displayName: r.display_name,
+    passwordHash: r.password_hash,
+    role: r.role,
+    createdAt: r.created_at,
+  };
 }
 
 const COLUMNS = "id, email, display_name, password_hash, role, created_at";
@@ -40,7 +47,12 @@ export class AuthRepository {
     return r.rows[0] ? mapRow(r.rows[0]) : null;
   }
 
-  async create(input: { email: string; displayName: string; passwordHash: string; role: "CUSTOMER" | "ADMIN" }): Promise<UserRecord> {
+  async create(input: {
+    email: string;
+    displayName: string;
+    passwordHash: string;
+    role: "CUSTOMER" | "ADMIN";
+  }): Promise<UserRecord> {
     const r = await this.pool.query<UserRow>(
       `INSERT INTO users (email, display_name, password_hash, role) VALUES ($1,$2,$3,$4) RETURNING ${COLUMNS}`,
       [input.email, input.displayName, input.passwordHash, input.role],

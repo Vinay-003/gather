@@ -44,18 +44,30 @@ export class ApiError extends Error {
 /** Friendly copy for known API codes (components may add context). */
 export function messageForCode(code: string): string | null {
   switch (code) {
-    case "EMAIL_EXISTS": return "An account with this email already exists. Try signing in instead.";
-    case "INVALID_CREDENTIALS": return "Email or password is incorrect.";
-    case "EVENT_CODE_EXISTS": return "An event with this code already exists.";
-    case "INSUFFICIENT_SEATS": return "There are not enough seats left for that many tickets.";
-    case "EVENT_ALREADY_STARTED": return "This event has already started.";
-    case "ALREADY_CANCELLED": return "This booking has already been cancelled.";
-    case "IDEMPOTENCY_CONFLICT": return "This booking request was already used for a different booking.";
-    case "EVENT_HAS_BOOKINGS": return "This event has confirmed bookings and cannot be deleted.";
-    case "SCHEDULE_CHANGE_RESTRICTED": return "The schedule cannot change while confirmed bookings exist.";
-    case "DB_UNAVAILABLE": return "Gather is busy right now. Please retry in a moment.";
-    case "RATE_LIMITED": return "Too many attempts. Please wait a moment and try again.";
-    default: return null;
+    case "EMAIL_EXISTS":
+      return "An account with this email already exists. Try signing in instead.";
+    case "INVALID_CREDENTIALS":
+      return "Email or password is incorrect.";
+    case "EVENT_CODE_EXISTS":
+      return "An event with this code already exists.";
+    case "INSUFFICIENT_SEATS":
+      return "There are not enough seats left for that many tickets.";
+    case "EVENT_ALREADY_STARTED":
+      return "This event has already started.";
+    case "ALREADY_CANCELLED":
+      return "This booking has already been cancelled.";
+    case "IDEMPOTENCY_CONFLICT":
+      return "This booking request was already used for a different booking.";
+    case "EVENT_HAS_BOOKINGS":
+      return "This event has confirmed bookings and cannot be deleted.";
+    case "SCHEDULE_CHANGE_RESTRICTED":
+      return "The schedule cannot change while confirmed bookings exist.";
+    case "DB_UNAVAILABLE":
+      return "Gather is busy right now. Please retry in a moment.";
+    case "RATE_LIMITED":
+      return "Too many attempts. Please wait a moment and try again.";
+    default:
+      return null;
   }
 }
 
@@ -84,7 +96,8 @@ async function request<T>(path: string, init: RequestInit & { skipUnauthorized?:
   }
 
   if (!res.ok) {
-    const envelope = (body as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
+    const envelope = (body as { error?: { code?: string; message?: string; details?: unknown } } | null)
+      ?.error;
     const code = envelope?.code ?? "INTERNAL_ERROR";
     const message = envelope?.message ?? "Unexpected server error";
     if (res.status === 401 && !skipUnauthorized) {
@@ -123,15 +136,22 @@ export interface SearchParams {
 
 export const api = {
   register: (input: RegisterInput) =>
-    request<AuthResponse>("/api/auth/register", { method: "POST", body: JSON.stringify(input), skipUnauthorized: true }),
+    request<AuthResponse>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(input),
+      skipUnauthorized: true,
+    }),
   login: (input: LoginInput) =>
-    request<AuthResponse>("/api/auth/login", { method: "POST", body: JSON.stringify(input), skipUnauthorized: true }),
+    request<AuthResponse>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(input),
+      skipUnauthorized: true,
+    }),
   me: () => request<UserDto>("/api/auth/me"),
 
   listEvents: (page = 1, pageSize = 12) =>
     request<Paginated<EventDto>>(`/api/events${qs({ page, pageSize })}`),
-  searchEvents: (params: SearchParams) =>
-    request<Paginated<EventDto>>(`/api/events/search${qs(params)}`),
+  searchEvents: (params: SearchParams) => request<Paginated<EventDto>>(`/api/events/search${qs(params)}`),
   getEvent: (id: string) => request<EventDto>(`/api/events/${id}`),
   createEvent: (input: CreateEventInput) =>
     request<EventDto>("/api/events", { method: "POST", body: JSON.stringify(input) }),

@@ -4,7 +4,12 @@ export class AppError extends Error {
   readonly details?: unknown;
   readonly retryAfterSeconds?: number;
 
-  constructor(status: number, code: string, message: string, opts: { details?: unknown; retryAfterSeconds?: number } = {}) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    opts: { details?: unknown; retryAfterSeconds?: number } = {},
+  ) {
     super(message);
     this.status = status;
     this.code = code;
@@ -48,12 +53,29 @@ export function isLockTimeout(err: unknown): boolean {
  *  statement timeout (57014), too many connections (53300), and local
  *  pool-acquisition timeouts from node-postgres. */
 export function isTransientDbError(err: unknown): boolean {
-  if (err instanceof Error && /timeout expired|^timeout exceeded when trying to connect$|query read timeout|^connection terminated(?: unexpectedly)?$/i.test(err.message)) return true;
+  if (
+    err instanceof Error &&
+    /timeout expired|^timeout exceeded when trying to connect$|query read timeout|^connection terminated(?: unexpectedly)?$/i.test(
+      err.message,
+    )
+  )
+    return true;
   if (typeof err !== "object" || err === null) return false;
   const { code } = err as { code?: string };
   if (!code) return false;
-  return [
-    "55P03", "57014", "53300", "57P01", "57P02", "57P03",
-    "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "EAI_AGAIN",
-  ].includes(code) || /^08[A-Z0-9]{3}$/.test(code);
+  return (
+    [
+      "55P03",
+      "57014",
+      "53300",
+      "57P01",
+      "57P02",
+      "57P03",
+      "ECONNREFUSED",
+      "ECONNRESET",
+      "ETIMEDOUT",
+      "EPIPE",
+      "EAI_AGAIN",
+    ].includes(code) || /^08[A-Z0-9]{3}$/.test(code)
+  );
 }

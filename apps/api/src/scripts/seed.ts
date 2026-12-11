@@ -26,12 +26,77 @@ interface SeedEvent {
 // Fictional demo catalogue. Dates are relative so seeds stay upcoming;
 // re-running is a no-op for codes that already exist (ON CONFLICT DO NOTHING).
 const SEED_EVENTS: SeedEvent[] = [
-  { code: "JAZZ-2026-01", name: "Monsoon Jazz Night", venue: "Riverfront Stage, Ahmedabad", category: "CONCERT", daysFromNow: 9, price: "499.00", capacity: 200, availableSeats: 200, description: "An evening of contemporary jazz by the river, with the Kaveri Quartet and guest horn players." },
-  { code: "DEV-SUMMIT-26", name: "Builders Summit: Shipping Software People Trust", venue: "Tech Park Hall, Bengaluru", category: "CONFERENCE", daysFromNow: 16, price: "1499.50", capacity: 300, availableSeats: 300, description: "Practitioners on testing, reliability and product craft. Talks, workshops and hallway conversations." },
-  { code: "DERBY-2026-02", name: "City Derby: Rovers vs Athletic", venue: "Grand Arena, Mumbai", category: "SPORTS", daysFromNow: 23, price: "200.00", capacity: 500, availableSeats: 3, description: "The season's loudest ninety minutes. Family stand seating, gates open two hours before kick-off." },
-  { code: "HAMLET-2026", name: "Hamlet, Retold", venue: "Little Theatre, Pune", category: "THEATRE", daysFromNow: 30, price: "350.00", capacity: 120, availableSeats: 0, description: "A stripped-back staging of Shakespeare's tragedy with live strings. This performance is sold out." },
-  { code: "FOOD-WALK-01", name: "Old City Food Walk", venue: "Heritage Precinct, Jaipur", category: "OTHER", daysFromNow: 12, price: "799.00", capacity: 40, availableSeats: 40, description: "A guided evening walk through the old city's kitchens, sweet shops and spice lanes." },
-  { code: "INDIE-FEST-26", name: "Indie Fest: Three Stages, One Night", venue: "Open Air Grounds, Hyderabad", category: "CONCERT", daysFromNow: 44, price: "999.00", capacity: 1000, availableSeats: 1000, description: "Independent bands across three stages, food trucks on the lawn, and a late-night acoustic closer." },
+  {
+    code: "JAZZ-2026-01",
+    name: "Monsoon Jazz Night",
+    venue: "Riverfront Stage, Ahmedabad",
+    category: "CONCERT",
+    daysFromNow: 9,
+    price: "499.00",
+    capacity: 200,
+    availableSeats: 200,
+    description:
+      "An evening of contemporary jazz by the river, with the Kaveri Quartet and guest horn players.",
+  },
+  {
+    code: "DEV-SUMMIT-26",
+    name: "Builders Summit: Shipping Software People Trust",
+    venue: "Tech Park Hall, Bengaluru",
+    category: "CONFERENCE",
+    daysFromNow: 16,
+    price: "1499.50",
+    capacity: 300,
+    availableSeats: 300,
+    description:
+      "Practitioners on testing, reliability and product craft. Talks, workshops and hallway conversations.",
+  },
+  {
+    code: "DERBY-2026-02",
+    name: "City Derby: Rovers vs Athletic",
+    venue: "Grand Arena, Mumbai",
+    category: "SPORTS",
+    daysFromNow: 23,
+    price: "200.00",
+    capacity: 500,
+    availableSeats: 3,
+    description:
+      "The season's loudest ninety minutes. Family stand seating, gates open two hours before kick-off.",
+  },
+  {
+    code: "HAMLET-2026",
+    name: "Hamlet, Retold",
+    venue: "Little Theatre, Pune",
+    category: "THEATRE",
+    daysFromNow: 30,
+    price: "350.00",
+    capacity: 120,
+    availableSeats: 0,
+    description:
+      "A stripped-back staging of Shakespeare's tragedy with live strings. This performance is sold out.",
+  },
+  {
+    code: "FOOD-WALK-01",
+    name: "Old City Food Walk",
+    venue: "Heritage Precinct, Jaipur",
+    category: "OTHER",
+    daysFromNow: 12,
+    price: "799.00",
+    capacity: 40,
+    availableSeats: 40,
+    description: "A guided evening walk through the old city's kitchens, sweet shops and spice lanes.",
+  },
+  {
+    code: "INDIE-FEST-26",
+    name: "Indie Fest: Three Stages, One Night",
+    venue: "Open Air Grounds, Hyderabad",
+    category: "CONCERT",
+    daysFromNow: 44,
+    price: "999.00",
+    capacity: 1000,
+    availableSeats: 1000,
+    description:
+      "Independent bands across three stages, food trucks on the lawn, and a late-night acoustic closer.",
+  },
 ];
 
 const pool = createPool(databaseUrl, 2);
@@ -49,7 +114,17 @@ try {
       const result = await client.query<{ id: string }>(
         `INSERT INTO events (code,name,venue,category,starts_at,price_paise,capacity,available_seats,description)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (code) DO NOTHING RETURNING id`,
-        [e.code, e.name, e.venue, e.category, startsAt, price.toString(), e.capacity, e.availableSeats, e.description],
+        [
+          e.code,
+          e.name,
+          e.venue,
+          e.category,
+          startsAt,
+          price.toString(),
+          e.capacity,
+          e.availableSeats,
+          e.description,
+        ],
       );
       const eventId = result.rows[0]?.id;
       if (!eventId) continue;
@@ -72,7 +147,9 @@ try {
     }
     return count;
   });
-  console.log(`Seed complete: ${inserted} event(s) inserted, ${SEED_EVENTS.length - inserted} already present`);
+  console.log(
+    `Seed complete: ${inserted} event(s) inserted, ${SEED_EVENTS.length - inserted} already present`,
+  );
 } finally {
   await pool.end();
 }

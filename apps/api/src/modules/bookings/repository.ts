@@ -72,8 +72,13 @@ export function toBookingDto(r: BookingWithEventRow) {
 }
 export type BookingDto = ReturnType<typeof toBookingDto>;
 
-const COLUMNS = "id, user_id, event_id, tickets, unit_price_paise, total_price_paise, booked_at, status, cancelled_at, idempotency_key";
-const JOIN_COLUMNS = `${COLUMNS.split(",").map((c) => `b.${c.trim()}`).join(", ")}, e.name AS event_name, e.venue AS event_venue, e.starts_at AS event_starts_at, e.category AS event_category`;
+const COLUMNS =
+  "id, user_id, event_id, tickets, unit_price_paise, total_price_paise, booked_at, status, cancelled_at, idempotency_key";
+const JOIN_COLUMNS = `${COLUMNS.split(",")
+  .map((c) => `b.${c.trim()}`)
+  .join(
+    ", ",
+  )}, e.name AS event_name, e.venue AS event_venue, e.starts_at AS event_starts_at, e.category AS event_category`;
 
 export class BookingsRepository {
   constructor(private readonly pool: Pool) {}
@@ -91,13 +96,26 @@ export class BookingsRepository {
 
   async insert(
     client: PoolClient,
-    input: { userId: string; eventId: string; tickets: number; unitPricePaise: bigint; idempotencyKey: string | null },
+    input: {
+      userId: string;
+      eventId: string;
+      tickets: number;
+      unitPricePaise: bigint;
+      idempotencyKey: string | null;
+    },
   ): Promise<BookingRecord> {
     const total = input.unitPricePaise * BigInt(input.tickets);
     const r = await client.query<BookingRow>(
       `INSERT INTO bookings (user_id, event_id, tickets, unit_price_paise, total_price_paise, booked_at, status, idempotency_key)
        VALUES ($1,$2,$3,$4,$5, clock_timestamp(), 'CONFIRMED', $6) RETURNING ${COLUMNS}`,
-      [input.userId, input.eventId, input.tickets, input.unitPricePaise.toString(), total.toString(), input.idempotencyKey],
+      [
+        input.userId,
+        input.eventId,
+        input.tickets,
+        input.unitPricePaise.toString(),
+        total.toString(),
+        input.idempotencyKey,
+      ],
     );
     return mapRow(r.rows[0]!);
   }
@@ -108,12 +126,21 @@ export class BookingsRepository {
   }
 
   async findByIdForUpdate(client: PoolClient, id: string): Promise<BookingRecord | null> {
-    const r = await client.query<BookingRow>(`SELECT ${COLUMNS} FROM bookings WHERE id = $1 FOR UPDATE`, [id]);
+    const r = await client.query<BookingRow>(`SELECT ${COLUMNS} FROM bookings WHERE id = $1 FOR UPDATE`, [
+      id,
+    ]);
     return r.rows[0] ? mapRow(r.rows[0]) : null;
   }
 
-  async findByIdempotencyKey(executor: Pool | PoolClient, userId: string, key: string): Promise<BookingRecord | null> {
-    const r = await executor.query<BookingRow>(`SELECT ${COLUMNS} FROM bookings WHERE user_id = $1 AND idempotency_key = $2`, [userId, key]);
+  async findByIdempotencyKey(
+    executor: Pool | PoolClient,
+    userId: string,
+    key: string,
+  ): Promise<BookingRecord | null> {
+    const r = await executor.query<BookingRow>(
+      `SELECT ${COLUMNS} FROM bookings WHERE user_id = $1 AND idempotency_key = $2`,
+      [userId, key],
+    );
     return r.rows[0] ? mapRow(r.rows[0]) : null;
   }
 
@@ -125,8 +152,15 @@ export class BookingsRepository {
     return r.rows[0] ?? null;
   }
 
-  async listForUser(userId: string, page: number, pageSize: number): Promise<{ items: BookingWithEventRow[]; total: number }> {
-    const totalResult = await this.pool.query<{ c: string }>("SELECT count(*)::text AS c FROM bookings WHERE user_id = $1", [userId]);
+  async listForUser(
+    userId: string,
+    page: number,
+    pageSize: number,
+  ): Promise<{ items: BookingWithEventRow[]; total: number }> {
+    const totalResult = await this.pool.query<{ c: string }>(
+      "SELECT count(*)::text AS c FROM bookings WHERE user_id = $1",
+      [userId],
+    );
     const r = await this.pool.query<BookingWithEventRow>(
       `SELECT ${JOIN_COLUMNS} FROM bookings b JOIN events e ON e.id = b.event_id
        WHERE b.user_id = $1 ORDER BY b.booked_at DESC, b.id DESC LIMIT $2 OFFSET $3`,
