@@ -1,22 +1,11 @@
 import { defineConfig } from "@playwright/test";
-import { existsSync, readFileSync } from "node:fs";
+import { testDatabaseUrl } from "../api/tests/database-url.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
-function localPassword(): string {
-  const envPath = join(root, ".env");
-  if (existsSync(envPath)) {
-    const m = /^supabase_db_password=(.+)$/m.exec(readFileSync(envPath, "utf8"));
-    if (m) return m[1]!.trim();
-  }
-  throw new Error("supabase_db_password not found in root .env (required for local E2E)");
-}
-
-const testDbUrl =
-  process.env.TEST_DATABASE_URL ??
-  `postgresql://postgres.nqcexxuvcodejszdphdk:${encodeURIComponent(localPassword())}@aws-1-ap-south-1.pooler.supabase.com:5432/gather_test`;
+const testDbUrl = testDatabaseUrl();
 
 const apiEnv = {
   DATABASE_URL: testDbUrl,

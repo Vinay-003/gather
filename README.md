@@ -72,12 +72,13 @@ instance (the deployment uses Supabase).
 git clone https://github.com/Vinay-003/gather.git
 cd gather
 corepack pnpm install --frozen-lockfile
+docker compose up -d --wait
+docker compose exec db createdb -U gather gather_test
 
 # 1. Environment (never commit .env)
 cp .env.example .env
-#    DATABASE_URL=postgresql://gather:gather@localhost:5433/gather   (compose)
-#    JWT_SECRET=<at least 32 random characters>
-#    CORS_ORIGINS=http://localhost:5173
+# Replace JWT_SECRET with at least 32 random characters.
+# The example already points at Compose for development and tests.
 
 # 2. Frontend env
 printf 'VITE_API_BASE_URL=http://localhost:4000\n' > apps/web/.env.local
@@ -106,13 +107,14 @@ Notes:
 ## Tests
 
 ```bash
-# API + web unit/integration (API needs a *_test database)
-TEST_DATABASE_URL=postgresql://gather:gather@localhost:5433/gather_test \
-  corepack pnpm --filter @gather/api test
+# API + web unit/integration. Use the TEST_DATABASE_URL from the root .env
+# or set it explicitly to a disposable PostgreSQL database ending in _test.
+corepack pnpm --filter @gather/api test
 corepack pnpm --filter @gather/web test
 
-# Browser E2E (builds the web app, starts API + preview, real DB)
-corepack pnpm --filter @gather/web exec playwright test
+# Browser E2E (builds the web app, migrates/seeds the test DB, starts both servers)
+corepack pnpm --filter @gather/web exec playwright install chromium
+corepack pnpm --filter @gather/web exec playwright test --headed
 
 # Everything
 corepack pnpm run typecheck
@@ -124,6 +126,10 @@ Latest results, coverage and the race-test evidence:
 RED→GREEN history: git log plus [docs/testing/tdd-log.md](docs/testing/tdd-log.md).
 CI (GitHub Actions, Postgres 16 service) runs the same gates on every
 push to `main`.
+
+Run the API integration suite and browser suite sequentially when they share a
+database. The API suite truncates fixtures, so concurrent runs need separate
+test databases. Playwright validates `TEST_DATABASE_URL` before writing data.
 
 ## API quickstart
 

@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-// Importing the config evaluates env helpers (local .env → gather_test URL).
 import { testDbUrl } from "../playwright.config.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -9,6 +8,13 @@ const here = dirname(fileURLToPath(import.meta.url));
 /** Ensure the E2E admin exists in gather_test (idempotent CLI). */
 export default async function globalSetup() {
   const apiDir = join(here, "../../api");
+  // The test URL was checked before these subprocesses can write.
+  execFileSync("corepack", ["pnpm", "exec", "tsx", "src/infrastructure/db/migrate.ts"], {
+    cwd: apiDir,
+    stdio: "inherit",
+    shell: true,
+    env: { ...process.env, DATABASE_URL: testDbUrl, MIGRATION_DATABASE_URL: testDbUrl },
+  });
   execFileSync("corepack", ["pnpm", "exec", "tsx", "src/scripts/create-admin.ts"], {
     cwd: apiDir,
     stdio: "inherit",
