@@ -4,11 +4,17 @@ import {
   createEventSchema,
   loginSchema,
   registerSchema,
+  saleConfigSchema,
   updateEventSchema,
   uuidSchema,
   waitingRoomJoinSchema,
+  waitingRoomStatusSchema,
+  type SaleConfig,
+  type WaitingRoomJoin,
 } from "@gather/contracts";
+import { waitingRoomName } from "./durable-objects/waiting-room.js";
 import type { verifyAccessToken } from "./security/auth.js";
+import { verifyTurnstile } from "./security/turnstile.js";
 import {
   checkRateLimit,
   rateLimitWindowSeconds,
@@ -23,12 +29,40 @@ export interface GatewayEnv extends RateLimitEnv {
   JWT_ISSUER: string;
   JWT_AUDIENCE: string;
   LOCAL_DEVELOPMENT?: string;
+  HIGH_DEMAND_BOOKING_ENABLED?: string;
+  TURNSTILE_ENABLED?: string;
+  TURNSTILE_SECRET?: string;
+  TURNSTILE_HOSTNAME?: string;
+  TURNSTILE_ACTION?: string;
+  WAITING_ROOM?: { getByName(name: string): WaitingRoomRemote };
+}
+
+interface WaitingRoomIdentity {
+  eventId: string;
+  saleGeneration: string;
+  userId: string;
+}
+
+interface WaitingRoomJoinInput extends WaitingRoomIdentity {
+  quantity: number;
+  idempotencyKey: string;
+}
+
+type WaitingRoomJoinResult =
+  | { kind: "entry"; entry: unknown; created: boolean }
+  | { kind: "conflict" | "sale_mismatch" | "sale_unavailable" | "quantity_limit" };
+
+interface WaitingRoomRemote {
+  findJoin(input: WaitingRoomJoinInput): Promise<WaitingRoomJoinResult | { kind: "missing" }>;
+  join(input: WaitingRoomJoinInput, sale: SaleConfig): Promise<WaitingRoomJoinResult>;
+  getEntry(identity: WaitingRoomIdentity): Promise<unknown>;
 }
 
 interface GatewayDeps {
   forward: (request: Request) => Promise<Response>;
   verify: typeof verifyAccessToken;
   timeoutMs?: number;
+  verifyChallenge?: typeof verifyTurnstile;
 }
 
 type BodySchema =
@@ -66,6 +100,7 @@ const routes: Route[] = [
   },
   { pattern: /^\/api\/auth\/me$/, methods: { GET: null } },
   { pattern: /^\/api\/admin\/events$/, methods: { GET: null }, rateLimits: { GET: "admin-events" } },
+  { pattern: /^\/api\/events\/([^/]+)\/sale$/, methods: { GET: null } },
   {
     pattern: /^\/api\/events\/([^/]+)\/waiting-room\/join$/,
     methods: { POST: waitingRoomJoinSchema },
@@ -198,7 +233,7 @@ async function readBoundedBody(request: Request): Promise<Uint8Array<ArrayBuffer
 async function validateBody(
   request: Request,
   schema: BodySchema | null,
-): Promise<Uint8Array<ArrayBuffer> | null> {
+): Promise<{ body: Uint8Array<ArrayBuffer> | null; data: unknown }> {
   const body = await readBoundedBody(request);
   let parsed: unknown;
   if (body?.byteLength) {
@@ -217,7 +252,7 @@ async function validateBody(
       verified.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })),
     );
   }
-  return body;
+  return { body, data: verified?.data };
 }
 
 function forwardWithAbort(
@@ -239,7 +274,164 @@ function forwardWithAbort(
   });
 }
 
-export function createGateway({ forward, verify, timeoutMs = upstreamTimeoutMs }: GatewayDeps) {
+const waitingRoomUnavailable = () =>
+  new GatewayError(503, "TEMPORARILY_UNAVAILABLE", "Waiting room is temporarily unavailable");
+
+async function challengeId(input: WaitingRoomJoinInput, token: string): Promise<string> {
+  // Scope Siteverify retries to the same user, sale and token, never a client request header.
+  const digest = new Uint8Array(
+    await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(JSON.stringify(["gather-turnstile", input, token])),
+    ),
+  ).subarray(0, 16);
+  digest[6] = ((digest[6] ?? 0) & 0x0f) | 0x40;
+  digest[8] = ((digest[8] ?? 0) & 0x3f) | 0x80;
+  const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
+function waitingEntryResponse(
+  entry: unknown,
+  identity: WaitingRoomIdentity,
+  status: number,
+  headers: Headers,
+) {
+  const result = waitingRoomStatusSchema.safeParse(entry);
+  if (
+    !result.success ||
+    result.data.eventId !== identity.eventId ||
+    result.data.saleGeneration !== identity.saleGeneration
+  ) {
+    throw waitingRoomUnavailable();
+  }
+  return Response.json(result.data, { status, headers });
+}
+
+function joinResponse(
+  outcome: WaitingRoomJoinResult,
+  identity: WaitingRoomIdentity,
+  headers: Headers,
+): Response {
+  switch (outcome.kind) {
+    case "entry":
+      return waitingEntryResponse(outcome.entry, identity, outcome.created ? 202 : 200, headers);
+    case "conflict":
+      throw new GatewayError(409, "QUEUE_ENTRY_CONFLICT", "A different booking intent already exists");
+    case "sale_mismatch":
+      throw new GatewayError(409, "SALE_GENERATION_MISMATCH", "The sale has changed");
+    case "sale_unavailable":
+      throw new GatewayError(409, "WAITING_ROOM_NOT_OPEN", "Waiting room is not accepting joins");
+    case "quantity_limit":
+      throw new GatewayError(409, "USER_TICKET_LIMIT_EXCEEDED", "Quantity exceeds this sale's limit");
+  }
+}
+
+async function waitingRoomResponse(
+  request: Request,
+  settings: GatewayEnv,
+  forward: GatewayDeps["forward"],
+  verifyChallenge: typeof verifyTurnstile,
+  timeoutMs: number,
+  eventId: string,
+  userId: string,
+  requestId: string,
+  headers: Headers,
+) {
+  if (settings.HIGH_DEMAND_BOOKING_ENABLED !== "true" || !settings.WAITING_ROOM) {
+    throw waitingRoomUnavailable();
+  }
+  const local = settings.LOCAL_DEVELOPMENT === "true";
+  const joining = request.method === "POST";
+  const { data } = await validateBody(request, joining ? waitingRoomJoinSchema : null);
+  const join = joining ? (data as WaitingRoomJoin) : null;
+  const destination = parseConfiguredOrigin(settings.BACKEND_ORIGIN, local);
+  destination.pathname = `/api/events/${eventId}/sale`;
+  const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), request.signal]);
+  const sale = await forwardWithAbort(
+    forward,
+    new Request(destination, {
+      headers: copyHeaders(request.headers, ["authorization"], new Headers({ "x-request-id": requestId })),
+      redirect: "manual",
+      signal,
+    }),
+    signal,
+  );
+  if (sale.status === 401 || sale.status === 403) {
+    void sale.body?.cancel().catch(() => {});
+    throw new GatewayError(sale.status, sale.status === 401 ? "UNAUTHORIZED" : "FORBIDDEN", "Access denied");
+  }
+  if (sale.status === 404) {
+    void sale.body?.cancel().catch(() => {});
+    throw new GatewayError(404, "NOT_FOUND", "No current waiting room sale");
+  }
+  if (!sale.ok) {
+    void sale.body?.cancel().catch(() => {});
+    throw waitingRoomUnavailable();
+  }
+  const parsed = saleConfigSchema.safeParse(await sale.json());
+  if (!parsed.success || parsed.data.eventId.toLowerCase() !== eventId) throw waitingRoomUnavailable();
+  if (parsed.data.bookingMode !== "QUEUED") {
+    throw new GatewayError(409, "WAITING_ROOM_NOT_OPEN", "This event does not use a waiting room");
+  }
+  const saleGeneration = parsed.data.saleGeneration.toLowerCase();
+  const identity = { eventId, saleGeneration, userId };
+  const room = settings.WAITING_ROOM.getByName(waitingRoomName(eventId, saleGeneration));
+  if (!join) {
+    const existing = await room.getEntry(identity);
+    if (!existing) throw new GatewayError(404, "NOT_FOUND", "No entry for this waiting room");
+    return waitingEntryResponse(existing, identity, 200, headers);
+  }
+
+  const input = { ...identity, quantity: join.quantity, idempotencyKey: join.idempotencyKey.toLowerCase() };
+  const previous = await room.findJoin(input);
+  if (previous.kind !== "missing") return joinResponse(previous, identity, headers);
+
+  const now = Date.now();
+  const opens = parsed.data.waitingRoomOpensAt ?? parsed.data.saleOpensAt;
+  if (
+    parsed.data.queuePolicy !== "FIFO" ||
+    !opens ||
+    !parsed.data.saleClosesAt ||
+    now < Date.parse(opens) ||
+    now >= Date.parse(parsed.data.saleClosesAt) ||
+    (parsed.data.saleStatus !== "SALE_OPEN" && parsed.data.saleStatus !== "WAITING_ROOM_OPEN")
+  ) {
+    throw new GatewayError(409, "WAITING_ROOM_NOT_OPEN", "Waiting room is not accepting joins");
+  }
+  if (join.quantity > parsed.data.maxTicketsPerUser) {
+    throw new GatewayError(409, "USER_TICKET_LIMIT_EXCEEDED", "Quantity exceeds this sale's limit");
+  }
+
+  if (settings.TURNSTILE_ENABLED === "true") {
+    const secret = settings.TURNSTILE_SECRET;
+    const hostname = settings.TURNSTILE_HOSTNAME;
+    const action = settings.TURNSTILE_ACTION;
+    if (!secret || !hostname || !action) throw waitingRoomUnavailable();
+    const token = join.turnstileToken;
+    if (!token) throw new GatewayError(400, "TURNSTILE_VERIFICATION_FAILED", "Complete the challenge");
+    const result = await verifyChallenge(
+      token,
+      { secret, hostname, action },
+      { requestId: await challengeId(input, token) },
+    );
+    if (result === "unavailable") throw waitingRoomUnavailable();
+    if (result === "invalid") {
+      throw new GatewayError(400, "TURNSTILE_VERIFICATION_FAILED", "Challenge verification failed");
+    }
+  } else if (!local || settings.TURNSTILE_ENABLED !== "false") {
+    throw waitingRoomUnavailable();
+  }
+
+  return joinResponse(await room.join(input, { ...parsed.data, eventId, saleGeneration }), identity, headers);
+}
+
+export function createGateway({
+  forward,
+  verify,
+  timeoutMs = upstreamTimeoutMs,
+  verifyChallenge = verifyTurnstile,
+}: GatewayDeps) {
   return async (request: Request, settings: GatewayEnv): Promise<Response> => {
     const incomingId = request.headers.get("x-request-id");
     const requestId =
@@ -310,11 +502,22 @@ export function createGateway({ forward, verify, timeoutMs = upstreamTimeoutMs }
           );
         }
       }
-      const schema = match.route.methods[method] ?? null;
-      const body = await validateBody(request, schema);
       if (match.route.waitingRoom) {
-        throw new GatewayError(503, "TEMPORARILY_UNAVAILABLE", "Waiting room is not enabled");
+        if (!match.id || !principal) throw waitingRoomUnavailable();
+        return await waitingRoomResponse(
+          request,
+          settings,
+          forward,
+          verifyChallenge,
+          timeoutMs,
+          match.id.toLowerCase(),
+          principal.sub.toLowerCase(),
+          requestId,
+          headers,
+        );
       }
+      const schema = match.route.methods[method] ?? null;
+      const { body } = await validateBody(request, schema);
 
       const destination = parseConfiguredOrigin(settings.BACKEND_ORIGIN, local);
       destination.pathname = url.pathname;

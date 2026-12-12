@@ -56,10 +56,11 @@ describe("gateway", () => {
     };
     const forward = vi.fn(async (_request: Request) => Response.json(sale));
     const verify = vi.fn(async () => ({ sub: eventId }));
-    const verifyChallenge = vi.fn(async () => "verified" as const);
+    const verifyChallenge = vi.fn(async (): Promise<"verified" | "invalid" | "unavailable"> => "verified");
     const join = vi.fn(async () => ({ kind: "entry" as const, entry, created: true }));
     const findJoin = vi
       .fn<() => Promise<{ kind: "missing" } | { kind: "entry"; entry: typeof entry; created: boolean }>>()
+      .mockResolvedValue({ kind: "missing" })
       .mockResolvedValueOnce({ kind: "missing" })
       .mockResolvedValueOnce({ kind: "entry", entry, created: false });
     const getEntry = vi.fn(async () => entry);
@@ -100,6 +101,18 @@ describe("gateway", () => {
     expect(status.status).toBe(200);
     expect(await status.json()).toEqual(entry);
     expect(verifyChallenge).toHaveBeenCalledOnce();
+
+    expect((await post(input)).status).toBe(400);
+    expect(verifyChallenge).toHaveBeenCalledOnce();
+    verifyChallenge.mockResolvedValueOnce("invalid").mockResolvedValueOnce("unavailable");
+    const invalid = await post({ ...input, turnstileToken: "replayed-test-token" });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({ error: { code: "TURNSTILE_VERIFICATION_FAILED" } });
+    const unavailable = await post({ ...input, turnstileToken: "replayed-test-token" });
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toMatchObject({ error: { code: "TEMPORARILY_UNAVAILABLE" } });
+    expect(verifyChallenge.mock.calls[1]).toEqual(verifyChallenge.mock.calls[2]);
+    expect(join).toHaveBeenCalledOnce();
   });
 
   it("does not call the waiting room or challenge verifier when the origin cannot confirm a sale", async () => {

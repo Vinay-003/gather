@@ -37,8 +37,20 @@ the bindings, and local development simulates them without touching cloud
 state. [Workers rate limits](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
 · [Local binding support](https://developers.cloudflare.com/workers/local-development/bindings-per-env/)
 
-The waiting-room route currently returns `503` when no waiting room is
-available. Turnstile verification will be connected to the real join handler
-so the stub cannot consume a single-use challenge. Waiting-room status and
-recovery polls do not require another challenge. Internal service routes
-stay closed until their authenticated handlers are implemented.
+## Waiting room
+
+The gateway starts with `HIGH_DEMAND_BOOKING_ENABLED=false`. To test a
+waiting room locally, enable the flag in `.dev.vars` and configure a queued
+sale in local PostgreSQL. The Worker reads the current sale through the
+authenticated Express API and sends the verified user and sale generation
+to the corresponding SQLite Durable Object. It returns a waiting entry
+only after the Object persists it. Admission and booking execution are
+separate phases.
+
+For new joins outside local development, enable Turnstile with
+`TURNSTILE_ENABLED=true` and provide the secret, expected hostname, and
+action for the intended frontend. Store the secret as a Worker secret in
+a hosted environment. Local development can explicitly use
+`TURNSTILE_ENABLED=false` for a loopback end-to-end run. Status and existing
+join recovery need authentication without a new challenge. Internal service
+routes remain closed until their authenticated handlers are implemented.
