@@ -50,6 +50,12 @@ export class EventsService {
     return event;
   }
 
+  async getCurrentSale(id: string) {
+    const sale = await this.repo.findCurrentSale(id);
+    if (!sale) throw AppError.notFound("Sale not found");
+    return sale;
+  }
+
   async listUpcoming(page: number, pageSize: number) {
     const { items, total } = await this.repo.list({ upcomingOnly: true }, page, pageSize);
     return { items: items.map(toEventDto), page, pageSize, total };

@@ -73,6 +73,15 @@ export function createEventsRouter(deps: EventsRouterDeps): Router {
   );
 
   router.get(
+    "/events/:id/sale",
+    auth,
+    asyncHandler(async (req, res) => {
+      const id = parseUuidParam(req.params.id);
+      res.status(200).json(await eventsService.getCurrentSale(id));
+    }),
+  );
+
+  router.get(
     "/events/:id",
     auth,
     asyncHandler(async (req, res) => {
