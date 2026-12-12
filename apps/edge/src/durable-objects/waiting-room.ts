@@ -32,7 +32,6 @@ type StateRow = { next_sequence: number; admission_cursor: number };
 
 const encoder = new TextEncoder();
 const maxSequence = Number.MAX_SAFE_INTEGER;
-const pollAfterMs = 3_000;
 
 export function waitingRoomName(eventId: string, saleGeneration: string): string {
   return `${eventId.toLowerCase()}:${saleGeneration.toLowerCase()}`;
@@ -66,7 +65,7 @@ function normalizeJoin(input: WaitingRoomJoinInput): WaitingRoomJoinInput | null
     : null;
 }
 
-function isOpen(sale: SaleConfig, now: number): boolean {
+export function saleAcceptsJoins(sale: SaleConfig, now: number): boolean {
   if (
     sale.bookingMode !== "QUEUED" ||
     sale.queuePolicy !== "FIFO" ||
@@ -136,17 +135,18 @@ export class WaitingRoom extends DurableObject {
   }
 
   #status(identity: WaitingRoomEntryIdentity, row: EntryRow): WaitingRoomStatus {
+    const position = Math.max(1, row.sequence_number - this.#state().admission_cursor);
     return {
       eventId: identity.eventId,
       saleGeneration: identity.saleGeneration,
       entryId: row.id,
       requestedQuantity: row.requested_quantity,
       status: "WAITING",
-      position: Math.max(1, row.sequence_number - this.#state().admission_cursor),
+      position,
       bookingRequestId: null,
       bookingId: null,
       failureCode: null,
-      pollAfterMs,
+      pollAfterMs: position <= 10 ? 15_000 : 30_000,
     };
   }
 
@@ -184,7 +184,7 @@ export class WaitingRoom extends DurableObject {
       if (existing.kind !== "missing") return existing;
 
       const now = Date.now();
-      if (!isOpen(config.data, now)) return { kind: "sale_unavailable" };
+      if (!saleAcceptsJoins(config.data, now)) return { kind: "sale_unavailable" };
       if (intent.quantity > config.data.maxTicketsPerUser) return { kind: "quantity_limit" };
       const { next_sequence } = this.#state();
       // Reserve the top value for the durable next pointer.

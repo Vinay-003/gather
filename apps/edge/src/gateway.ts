@@ -12,7 +12,7 @@ import {
   type SaleConfig,
   type WaitingRoomJoin,
 } from "@gather/contracts";
-import { waitingRoomName } from "./durable-objects/waiting-room.js";
+import { saleAcceptsJoins, waitingRoomName } from "./durable-objects/waiting-room.js";
 import type { verifyAccessToken } from "./security/auth.js";
 import { verifyTurnstile } from "./security/turnstile.js";
 import {
@@ -390,16 +390,7 @@ async function waitingRoomResponse(
   const previous = await room.findJoin(input);
   if (previous.kind !== "missing") return joinResponse(previous, identity, headers);
 
-  const now = Date.now();
-  const opens = parsed.data.waitingRoomOpensAt ?? parsed.data.saleOpensAt;
-  if (
-    parsed.data.queuePolicy !== "FIFO" ||
-    !opens ||
-    !parsed.data.saleClosesAt ||
-    now < Date.parse(opens) ||
-    now >= Date.parse(parsed.data.saleClosesAt) ||
-    (parsed.data.saleStatus !== "SALE_OPEN" && parsed.data.saleStatus !== "WAITING_ROOM_OPEN")
-  ) {
+  if (!saleAcceptsJoins(parsed.data, Date.now())) {
     throw new GatewayError(409, "WAITING_ROOM_NOT_OPEN", "Waiting room is not accepting joins");
   }
   if (join.quantity > parsed.data.maxTicketsPerUser) {

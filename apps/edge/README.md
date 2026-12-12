@@ -50,7 +50,21 @@ separate phases.
 For new joins outside local development, enable Turnstile with
 `TURNSTILE_ENABLED=true` and provide the secret, expected hostname, and
 action for the intended frontend. Store the secret as a Worker secret in
-a hosted environment. Local development can explicitly use
-`TURNSTILE_ENABLED=false` for a loopback end-to-end run. Status and existing
+a hosted environment. A local run can explicitly disable Turnstile only when
+the Worker URL and both configured origins use loopback hosts. Status and existing
 join recovery need authentication without a new challenge. Internal service
 routes remain closed until their authenticated handlers are implemented.
+
+Before enabling sale updates or generation changes, coordinate a versioned
+join fence and drain barrier between the origin and Durable Object. The
+gateway currently reads the active sale before verification, so that
+snapshot can become stale before an entry is persisted. Status only reads
+the current generation. Add authenticated older-generation recovery before
+replacing a generation with unresolved entries.
+
+Before high-volume testing, adopt slower adaptive polling and account for
+both the forced origin authorization and the Durable Object status read.
+Siteverify protects new joins, and retries reuse a verification identifier.
+Cloudflare documents eventually consistent token reuse detection. Strict
+binding of a challenge to a single authenticated intent requires a
+server-issued intent binding or durable replay tracking.
