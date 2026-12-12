@@ -28,6 +28,88 @@ function harness(timeoutMs = 12_000) {
 }
 
 describe("gateway", () => {
+  it("allows Turnstile bypass only if all three origins are loopback", async () => {
+    const saleGeneration = "00000000-0000-4000-8000-000000000002";
+    const sale = {
+      eventId,
+      saleGeneration,
+      bookingMode: "QUEUED",
+      saleStatus: "SALE_OPEN",
+      queuePolicy: "FIFO",
+      waitingRoomOpensAt: null,
+      saleOpensAt: "2020-01-01T00:00:00Z",
+      saleClosesAt: "2099-01-01T00:00:00Z",
+      maxTicketsPerUser: 4,
+      admissionBatchSize: 5,
+    };
+    const forward = vi.fn(async () => Response.json(sale));
+    const verify = vi.fn(async () => ({ sub: eventId }));
+    const verifyChallenge = vi.fn(async () => "verified" as const);
+    const join = vi.fn(async () => ({
+      kind: "entry" as const,
+      created: true,
+      entry: {
+        eventId,
+        saleGeneration,
+        entryId: eventId,
+        requestedQuantity: 1,
+        status: "WAITING",
+        position: 1,
+        bookingRequestId: null,
+        bookingId: null,
+        failureCode: null,
+        pollAfterMs: 30_000,
+      },
+    }));
+    const handle = gateway.createGateway({ forward, verify, verifyChallenge });
+    const config = {
+      ...settings,
+      LOCAL_DEVELOPMENT: "true",
+      HIGH_DEMAND_BOOKING_ENABLED: "true",
+      TURNSTILE_ENABLED: "false",
+      FRONTEND_ORIGIN: "http://localhost:5173",
+      BACKEND_ORIGIN: "http://127.0.0.1:4000",
+      WAITING_ROOM: {
+        getByName: () => ({
+          findJoin: async () => ({ kind: "missing" as const }),
+          join,
+          getEntry: async () => null,
+        }),
+      },
+    };
+    const post = (gatewayOrigin: string, overrides: Partial<typeof config> = {}) =>
+      handle(
+        new Request(`${gatewayOrigin}/api/events/${eventId}/waiting-room/join`, {
+          method: "POST",
+          headers: {
+            authorization,
+            "content-type": "application/json",
+            host: "localhost:8787",
+            "x-forwarded-host": "localhost:8787",
+          },
+          body: JSON.stringify({ quantity: 1, idempotencyKey: eventId }),
+        }),
+        { ...config, ...overrides },
+      );
+
+    expect((await post("https://gateway.example.com")).status).toBe(503);
+    expect((await post("http://127.0.0.1:8787", { BACKEND_ORIGIN: backend })).status).toBe(503);
+    expect((await post("http://127.0.0.1:8787", { FRONTEND_ORIGIN: origin })).status).toBe(503);
+    expect((await post("http://localhost.example.com:8787")).status).toBe(503);
+    expect(join).not.toHaveBeenCalled();
+    expect((await post("http://127.0.0.1:8787")).status).toBe(202);
+    expect(
+      (
+        await post("http://[::1]:8787", {
+          BACKEND_ORIGIN: "http://[::1]:4000",
+          FRONTEND_ORIGIN: "http://[::1]:5173",
+        })
+      ).status,
+    ).toBe(202);
+    expect(join).toHaveBeenCalledTimes(2);
+    expect(verifyChallenge).not.toHaveBeenCalled();
+  });
+
   it("uses the authoritative sale and verified principal for a new join, then recovers without another challenge", async () => {
     const saleGeneration = "00000000-0000-4000-8000-000000000002";
     const entry = {
