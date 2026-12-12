@@ -61,11 +61,13 @@ it("exposes only the current sale configuration to authenticated existing users"
   const id = created.body.id;
   expect((await request(app).get(`/api/events/${id}/sale`)).status).toBe(401);
   expect((await request(app).get(`/api/events/${id}/sale`).set(auth)).status).toBe(404);
-  const generation = (await pool.query(
-    `INSERT INTO event_sales(event_id,booking_mode,sale_opens_at,sale_closes_at)
+  const generation = (
+    await pool.query(
+      `INSERT INTO event_sales(event_id,booking_mode,sale_opens_at,sale_closes_at)
      VALUES($1,'QUEUED',now()+interval '1 hour',now()+interval '2 hours') RETURNING sale_generation`,
-    [id],
-  )).rows[0].sale_generation;
+      [id],
+    )
+  ).rows[0].sale_generation;
   const sale = await request(app).get(`/api/events/${id}/sale`).set(auth);
   expect(sale.status).toBe(200);
   expect(sale.body).toMatchObject({ eventId: id, saleGeneration: generation, bookingMode: "QUEUED" });
