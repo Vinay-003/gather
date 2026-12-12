@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import {
+  type AdmissionRequest,
+  admissionResponseSchema,
   type SaleConfig,
   saleConfigSchema,
   uuidSchema,
@@ -27,11 +29,40 @@ export type WaitingRoomFindResult =
   | { kind: "conflict" | "sale_mismatch" }
   | { kind: "missing" };
 
-type EntryRow = { id: string; requested_quantity: number; sequence_number: number };
+export interface AdmissionReadiness {
+  backendHealthy: boolean;
+  inventoryAvailable: boolean;
+  maxOutstanding?: number;
+}
+
+export type PrepareAdmissionResult =
+  | { kind: "prepared"; admission: AdmissionRequest }
+  | { kind: "paused" | "empty" | "at_capacity" | "sale_mismatch" };
+
+export interface AdmissionAcknowledgment {
+  eventId: string;
+  saleGeneration: string;
+  admissionId: string;
+  bookingRequestId: string;
+}
+
+export type AcknowledgeAdmissionResult = {
+  kind: "acknowledged" | "not_found" | "conflict" | "sale_mismatch";
+};
+
+type EntryRow = {
+  id: string;
+  requested_quantity: number;
+  sequence_number: number;
+  status: "WAITING" | "ADMITTING" | "ADMITTED";
+  booking_request_id: string | null;
+};
+type AdmissionRow = EntryRow & { user_id: string; payload_hash: string; admission_id: string | null };
 type StateRow = { next_sequence: number; admission_cursor: number };
 
 const encoder = new TextEncoder();
 const maxSequence = Number.MAX_SAFE_INTEGER;
+const defaultMaxOutstanding = 10;
 
 export function waitingRoomName(eventId: string, saleGeneration: string): string {
   return `${eventId.toLowerCase()}:${saleGeneration.toLowerCase()}`;
@@ -111,6 +142,17 @@ export class WaitingRoom extends DurableObject {
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS admission_deliveries (
+          admission_id TEXT PRIMARY KEY,
+          waiting_entry_id TEXT NOT NULL UNIQUE REFERENCES waiting_entries(id),
+          booking_request_id TEXT UNIQUE,
+          prepared_at INTEGER NOT NULL,
+          acknowledged_at INTEGER,
+          CHECK ((booking_request_id IS NULL) = (acknowledged_at IS NULL))
+        );
+        CREATE INDEX IF NOT EXISTS waiting_entries_outstanding_idx
+          ON waiting_entries(sequence_number)
+          WHERE status IN ('ADMITTING', 'ADMITTED', 'PROCESSING');
       `);
     });
   }
@@ -122,7 +164,9 @@ export class WaitingRoom extends DurableObject {
   #rowFor(userId: string): EntryRow | undefined {
     return this.ctx.storage.sql
       .exec<EntryRow>(
-        "SELECT id, requested_quantity, sequence_number FROM waiting_entries WHERE user_id = ?",
+        `SELECT w.id, w.requested_quantity, w.sequence_number, w.status, d.booking_request_id
+         FROM waiting_entries w LEFT JOIN admission_deliveries d ON d.waiting_entry_id = w.id
+         WHERE w.user_id = ?`,
         userId,
       )
       .toArray()[0];
@@ -136,18 +180,22 @@ export class WaitingRoom extends DurableObject {
 
   #status(identity: WaitingRoomEntryIdentity, row: EntryRow): WaitingRoomStatus {
     const position = Math.max(1, row.sequence_number - this.#state().admission_cursor);
-    return {
+    const base = {
       eventId: identity.eventId,
       saleGeneration: identity.saleGeneration,
       entryId: row.id,
       requestedQuantity: row.requested_quantity,
-      status: "WAITING",
-      position,
-      bookingRequestId: null,
       bookingId: null,
       failureCode: null,
       pollAfterMs: position <= 10 ? 15_000 : 30_000,
     };
+    if (row.status === "ADMITTED" && row.booking_request_id) {
+      return { ...base, status: "ADMITTED", position: null, bookingRequestId: row.booking_request_id };
+    }
+    if (row.status === "WAITING" || row.status === "ADMITTING") {
+      return { ...base, status: row.status, position, bookingRequestId: null };
+    }
+    throw new Error("Waiting-room entry has an unsupported admission state");
   }
 
   getEntry(input: WaitingRoomEntryIdentity): WaitingRoomStatus | null {
@@ -214,10 +262,160 @@ export class WaitingRoom extends DurableObject {
           id,
           requested_quantity: intent.quantity,
           sequence_number: next_sequence,
+          status: "WAITING",
+          booking_request_id: null,
         }),
       };
     });
     if (result.kind === "entry" && result.created) await this.ctx.storage.sync();
+    return result;
+  }
+
+  // Internal scaffolding. The eventual scheduler must establish readiness
+  // from trusted backends and deliver through the signed admission protocol.
+  async prepareAdmission(sale: SaleConfig, readiness: AdmissionReadiness): Promise<PrepareAdmissionResult> {
+    const parsed = saleConfigSchema.safeParse(sale);
+    if (
+      !parsed.success ||
+      this.ctx.id.name !== waitingRoomName(parsed.data.eventId, parsed.data.saleGeneration)
+    ) {
+      return { kind: "sale_mismatch" };
+    }
+    const config = parsed.data;
+    const limit = readiness?.maxOutstanding ?? defaultMaxOutstanding;
+    if (
+      readiness?.backendHealthy !== true ||
+      readiness.inventoryAvailable !== true ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    )
+      return { kind: "paused" };
+
+    const result = this.ctx.storage.transactionSync<PrepareAdmissionResult>(() => {
+      const now = Date.now();
+      if (config.saleStatus !== "SALE_OPEN" || !saleAcceptsJoins(config, now)) return { kind: "paused" };
+      const sequence = this.#state().admission_cursor + 1;
+      const head = this.ctx.storage.sql
+        .exec<AdmissionRow>(
+          `SELECT w.id, w.user_id, w.requested_quantity, w.sequence_number, w.payload_hash, w.status,
+                d.admission_id, d.booking_request_id
+         FROM waiting_entries w LEFT JOIN admission_deliveries d ON d.waiting_entry_id = w.id
+         WHERE w.sequence_number = ?`,
+          sequence,
+        )
+        .toArray()[0];
+      if (!head) return { kind: "empty" };
+      let admissionId = head.admission_id;
+      if (head.status === "WAITING" && !admissionId) {
+        const outstanding = this.ctx.storage.sql
+          .exec<{ count: number }>(
+            `SELECT COUNT(*) AS count FROM (
+             SELECT sequence_number FROM waiting_entries
+             WHERE status IN ('ADMITTING', 'ADMITTED', 'PROCESSING') LIMIT ?
+           )`,
+            limit,
+          )
+          .one().count;
+        if (outstanding >= limit) return { kind: "at_capacity" };
+        admissionId = crypto.randomUUID();
+        this.ctx.storage.sql.exec(
+          "INSERT INTO admission_deliveries (admission_id, waiting_entry_id, prepared_at) VALUES (?, ?, ?)",
+          admissionId,
+          head.id,
+          now,
+        );
+        this.ctx.storage.sql.exec(
+          "UPDATE waiting_entries SET status = 'ADMITTING', updated_at = ? WHERE id = ?",
+          now,
+          head.id,
+        );
+      } else if (head.status !== "ADMITTING" || !admissionId || head.booking_request_id) {
+        throw new Error("Waiting-room admission cursor does not point to an unresolved head");
+      }
+
+      return {
+        kind: "prepared",
+        admission: {
+          eventId: config.eventId.toLowerCase(),
+          saleGeneration: config.saleGeneration.toLowerCase(),
+          admissionId,
+          waitingEntryId: head.id,
+          userId: head.user_id,
+          sequenceNumber: sequence,
+          quantity: head.requested_quantity,
+          payloadHash: head.payload_hash,
+        },
+      };
+    });
+    if (result.kind === "prepared") await this.ctx.storage.sync();
+    return result;
+  }
+
+  /** Call only after the backend durably acknowledges this exact admission. */
+  async acknowledgeAdmission(input: AdmissionAcknowledgment): Promise<AcknowledgeAdmissionResult> {
+    const eventId = uuidSchema.safeParse(input?.eventId);
+    const generation = uuidSchema.safeParse(input?.saleGeneration);
+    if (
+      !eventId.success ||
+      !generation.success ||
+      this.ctx.id.name !== waitingRoomName(eventId.data, generation.data)
+    ) {
+      return { kind: "sale_mismatch" };
+    }
+    const response = admissionResponseSchema.safeParse({
+      admissionId: input?.admissionId,
+      bookingRequestId: input?.bookingRequestId,
+    });
+    if (!response.success) return { kind: "conflict" };
+    const admissionId = response.data.admissionId.toLowerCase();
+    const requestId = response.data.bookingRequestId.toLowerCase();
+
+    const result = this.ctx.storage.transactionSync<AcknowledgeAdmissionResult>(() => {
+      const head = this.ctx.storage.sql
+        .exec<{
+          id: string;
+          sequence_number: number;
+          status: string;
+          booking_request_id: string | null;
+        }>(
+          `SELECT w.id, w.sequence_number, w.status, d.booking_request_id
+         FROM admission_deliveries d JOIN waiting_entries w ON w.id = d.waiting_entry_id
+         WHERE d.admission_id = ?`,
+          admissionId,
+        )
+        .toArray()[0];
+      if (!head) return { kind: "not_found" };
+      if (head.booking_request_id) {
+        return { kind: head.booking_request_id === requestId ? "acknowledged" : "conflict" };
+      }
+      if (head.status !== "ADMITTING" || head.sequence_number !== this.#state().admission_cursor + 1) {
+        return { kind: "conflict" };
+      }
+      const duplicate = this.ctx.storage.sql
+        .exec("SELECT 1 FROM admission_deliveries WHERE booking_request_id = ?", requestId)
+        .toArray()[0];
+      if (duplicate) return { kind: "conflict" };
+
+      const now = Date.now();
+      this.ctx.storage.sql.exec(
+        "UPDATE admission_deliveries SET booking_request_id = ?, acknowledged_at = ? WHERE admission_id = ?",
+        requestId,
+        now,
+        admissionId,
+      );
+      this.ctx.storage.sql.exec(
+        "UPDATE waiting_entries SET status = 'ADMITTED', updated_at = ? WHERE id = ?",
+        now,
+        head.id,
+      );
+      this.ctx.storage.sql.exec(
+        "UPDATE admission_state SET admission_cursor = ? WHERE id = 1",
+        head.sequence_number,
+      );
+      return { kind: "acknowledged" };
+    });
+    if (result.kind === "acknowledged") await this.ctx.storage.sync();
     return result;
   }
 }

@@ -63,8 +63,9 @@ describe("SQLite waiting room", () => {
       kind: "not_found",
     });
     expect(await restarted.prepareAdmission(sale, options)).toEqual(a);
-    expect(await restarted.acknowledgeAdmission(ack)).toEqual({ kind: "acknowledged" });
-    expect(await restarted.acknowledgeAdmission(ack)).toEqual({ kind: "acknowledged" });
+    expect(
+      await Promise.all([restarted.acknowledgeAdmission(ack), restarted.acknowledgeAdmission(ack)]),
+    ).toEqual([{ kind: "acknowledged" }, { kind: "acknowledged" }]);
     expect(await restarted.acknowledgeAdmission({ ...ack, bookingRequestId: crypto.randomUUID() })).toEqual({
       kind: "conflict",
     });
@@ -74,10 +75,16 @@ describe("SQLite waiting room", () => {
       bookingRequestId: ack.bookingRequestId,
     });
     expect(await restarted.getEntry(second)).toMatchObject({ status: "WAITING", position: 1 });
-    expect(await restarted.prepareAdmission(sale, options)).toMatchObject({
+    const next = await restarted.prepareAdmission(sale, options);
+    expect(next).toMatchObject({
       kind: "prepared",
       admission: { sequenceNumber: 2, userId: second.userId, quantity: 1 },
     });
+    if (next.kind !== "prepared") throw new Error(next.kind);
+    expect(await restarted.acknowledgeAdmission({ ...ack, admissionId: next.admission.admissionId })).toEqual(
+      { kind: "conflict" },
+    );
+    expect(await restarted.prepareAdmission(sale, options)).toEqual(next);
   });
 
   it("pauses preparation outside the sale, without inventory/health, and at the outstanding cap", async () => {
