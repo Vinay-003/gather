@@ -97,3 +97,27 @@ it("rejects tampering and rolls back nonce when admission fails", async () => {
   expect((await request(app).post(path).set(headers).send(body)).status).toBe(409);
   expect((await pool.query("SELECT * FROM internal_request_nonces")).rowCount).toBe(0);
 });
+
+it("allows only one concurrent request using the same transport nonce", async () => {
+  const body = JSON.stringify(payload());
+  const headers = await signed(body);
+  const replies = await Promise.all([
+    request(app).post(path).set(headers).send(body),
+    request(app).post(path).set(headers).send(body),
+  ]);
+  expect(replies.map((r) => r.status).sort()).toEqual([200, 401]);
+  expect((await pool.query("SELECT id FROM booking_requests")).rowCount).toBe(1);
+});
+
+it("does not expose the endpoint without a configured key", async () => {
+  const disabled = createApp({ pool, config: { ...config, internalAdmissionKeys: [] } });
+  const body = JSON.stringify(payload());
+  expect(
+    (
+      await request(disabled)
+        .post(path)
+        .set(await signed(body))
+        .send(body)
+    ).status,
+  ).toBe(404);
+});
