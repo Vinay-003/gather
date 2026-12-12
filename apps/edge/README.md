@@ -45,9 +45,10 @@ sale in local PostgreSQL. The Worker reads the current sale through the
 authenticated Express API and sends the verified user and sale generation
 to the corresponding SQLite Durable Object. It returns a waiting entry
 only after the Object persists it. Admission and booking execution are
-separate phases. The existing Express booking endpoint still permits direct
-booking regardless of a sale's mode. Do not enable this flow in production
-until the origin enforces queued mode and the complete execution path is ready.
+separate phases. Express rejects new direct bookings for a current queued sale
+after locking the event; existing booking retries remain recoverable. Sale mode
+transitions must acquire the same event lock. Do not enable this flow in
+production until the complete execution path and transition protocol are ready.
 
 For new joins outside local development, enable Turnstile with
 `TURNSTILE_ENABLED=true` and provide the secret, expected hostname, and

@@ -48,6 +48,7 @@ At this point the worker and Durable Object did not exist. Schema checks alone d
 | --- | --- | --- | --- |
 | Persist and acknowledge one FIFO admission head | `3e8246e` | `cd3269e` | Worker-runtime SQLite tests cover concurrent retries, eviction, stable admission identity, ordered acknowledgment and bounded outstanding requests. Delivery and scheduling are not wired. |
 | Recover a prepared head after a pause | `d3db106` | `be0367d` | Worker tests cover recovery after pause and eviction without allowing a new admission. |
+| Block new direct bookings for queued sales | `8ccd171` | `f2aa04e` | PostgreSQL-backed API test verifies new bookings are rejected, prior confirmed retries replay and inventory remains unchanged. Sale transitions must acquire the event lock too. |
 
 ## Phase 6 service authentication foundation (in progress)
 
