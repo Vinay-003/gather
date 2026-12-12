@@ -113,6 +113,9 @@ it("adds high-demand tables to a populated baseline and preserves inventory and 
     await expect(insertRequest(randomUUID(), 1)).rejects.toMatchObject({ code: "23503" });
     await expect(insertRequest(saleGeneration, 1, 0)).rejects.toMatchObject({ code: "23514" });
     const requestId = (await insertRequest(saleGeneration, 1, 1, admissionId)).rows[0].id;
+    await expect(
+      pool.query("UPDATE booking_requests SET failure_code='INTERNAL_ERROR' WHERE id=$1", [requestId]),
+    ).rejects.toMatchObject({ code: "23514" });
     await expect(insertRequest(saleGeneration, 2, 1, admissionId)).rejects.toMatchObject({ code: "23505" });
     await expect(insertRequest(saleGeneration, 1)).rejects.toMatchObject({ code: "23505" });
     await expect(

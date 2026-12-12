@@ -68,8 +68,8 @@ CREATE TABLE booking_requests (
   CONSTRAINT booking_requests_result_shape CHECK (
     (status IN ('CONFIRMED', 'REJECTED')) = (completed_at IS NOT NULL)
     AND (status = 'CONFIRMED') = (booking_id IS NOT NULL)
-    AND (status != 'REJECTED' OR failure_code IS NOT NULL)
-    AND (status != 'CONFIRMED' OR (failure_code IS NULL AND failure_message IS NULL))
+    AND (status = 'REJECTED') = (failure_code IS NOT NULL)
+    AND (status = 'REJECTED' OR failure_message IS NULL)
   )
 );
 CREATE UNIQUE INDEX booking_requests_active_user_unique
@@ -128,6 +128,7 @@ CREATE INDEX booking_outbox_expired_lease_idx ON booking_outbox(lease_expires_at
 CREATE INDEX booking_outbox_delivered_idx ON booking_outbox(delivered_at) WHERE delivered_at IS NOT NULL;
 
 -- Match the access boundary on the existing booking tables.
+REVOKE ALL ON event_sales, booking_requests, booking_outbox FROM PUBLIC;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
