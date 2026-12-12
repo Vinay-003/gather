@@ -131,9 +131,7 @@ async function readBoundedBody(request: Request): Promise<Uint8Array<ArrayBuffer
   if (!request.body) return null;
   const encoding = request.headers.get("content-encoding");
   const contentType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-  if (contentType !== "application/json" || (encoding && encoding !== "identity")) {
-    throw new GatewayError(415, "UNSUPPORTED_MEDIA_TYPE", "Send an uncompressed application/json body");
-  }
+  const isJson = contentType === "application/json" && (!encoding || encoding === "identity");
 
   const reader = request.body.getReader();
   const buffer = new Uint8Array(bodyLimit);
@@ -141,7 +139,13 @@ async function readBoundedBody(request: Request): Promise<Uint8Array<ArrayBuffer
   try {
     while (true) {
       const chunk = await reader.read();
-      if (chunk.done) return buffer.subarray(0, bytesRead);
+      // workerd may supply a stream for a bodyless POST.
+      if (chunk.done) return bytesRead === 0 ? null : buffer.subarray(0, bytesRead);
+      if (chunk.value.byteLength === 0) continue;
+      if (!isJson) {
+        void reader.cancel().catch(() => {});
+        throw new GatewayError(415, "UNSUPPORTED_MEDIA_TYPE", "Send an uncompressed application/json body");
+      }
       if (bytesRead + chunk.value.byteLength > bodyLimit) {
         // Do not wait on cancellation of the oversized upload.
         void reader.cancel().catch(() => {});
