@@ -7,4 +7,11 @@ Candidate `bbdb48cdee851d6720d3f2740972b650dc392091`, verified locally on 13 Dec
 - Native Brave: registration, catalogue and event-detail clicks passed through the rate-limited local gateway, API and disposable PostgreSQL.
 - Headed Chromium: 12 existing application journeys passed against local Express and PostgreSQL.
 
-Turnstile is implemented as a verifier, but is not yet connected to a join handler. The waiting-room stub returns 503 without consuming a single-use challenge. Admission backpressure, internal service limiting and challenge retry recovery require the forthcoming waiting-room and admission phases. This phase is therefore **not complete** until those integration checks pass. Cloudflare counters are approximate and scoped to a location, not a global quota.
+The subsequent waiting-room foundation connects the verifier to new joins and
+allows an existing join to be recovered without another challenge. It also
+restricts the local challenge bypass to loopback origins and requests; see
+`high-demand-phase-4.md` and the TDD log. Admission backpressure, internal
+service limiting and full challenge retry recovery still require the admission
+phases. This phase is therefore **not complete** until those integration checks
+pass. Cloudflare counters are approximate and scoped to a location, not a global
+quota.
