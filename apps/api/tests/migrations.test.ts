@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { runMigrations } from "../src/infrastructure/db/migrate.js";
-import { makePool } from "./helpers.js";
+import { createPool } from "../src/infrastructure/db/pool.js";
+import { makePool, testDatabaseUrl } from "./helpers.js";
 
 it("rolls back an incomplete migration and records it only after a successful retry", async () => {
   const pool = makePool(1);
@@ -36,11 +37,14 @@ it("rolls back an incomplete migration and records it only after a successful re
 });
 
 it("adds high-demand tables to a populated baseline and preserves inventory and history", async () => {
-  const pool = makePool(1);
   const schema = `migration_${randomUUID().replaceAll("-", "")}`;
+  const url = new URL(testDatabaseUrl());
+  // The pool discards a client after a failed statement. Every replacement
+  // connection must still target the isolated schema.
+  url.searchParams.set("options", `-c search_path=${schema}`);
+  const pool = createPool(url.href, 1);
   try {
     await pool.query(`CREATE SCHEMA ${schema}`);
-    await pool.query(`SET search_path TO ${schema}`);
     await pool.query(
       readFileSync(new URL("../src/infrastructure/db/migrations/0001_init.sql", import.meta.url), "utf8"),
     );
