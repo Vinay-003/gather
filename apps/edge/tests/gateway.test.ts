@@ -1,0 +1,182 @@
+import { describe, expect, it, vi } from "vitest";
+import * as gateway from "../src/index.js";
+
+const origin = "https://frontend.example.com";
+const backend = "https://backend.example.com";
+const eventId = "00000000-0000-4000-8000-000000000001";
+const settings = {
+  BACKEND_ORIGIN: backend,
+  FRONTEND_ORIGIN: origin,
+  JWT_SECRET: "gather-local-test-only-32-character-secret",
+  JWT_ISSUER: "gather",
+  JWT_AUDIENCE: "gather-web",
+};
+const authorization = "Bearer test";
+
+function request(path: string, init: RequestInit = {}) {
+  return new Request(`https://gateway.example.com${path}`, init);
+}
+
+function harness() {
+  const forward = vi.fn(async (req: Request) => {
+    return Response.json({ observed: new URL(req.url).pathname }, { headers: { "retry-after": "2" } });
+  });
+  const verify = vi.fn(async (header: string | null) => (header === authorization ? { sub: eventId } : null));
+  return { forward, verify, handle: gateway.createGateway({ forward, verify }) };
+}
+
+describe("gateway", () => {
+  it("proxies only the fixed upstream and preserves status, body, idempotency and correlation", async () => {
+    const { forward, handle } = harness();
+    forward.mockResolvedValueOnce(
+      Response.json(
+        { error: { code: "DB_UNAVAILABLE", message: "Busy", requestId: "g-42" } },
+        {
+          status: 503,
+          headers: { "retry-after": "2", "access-control-allow-origin": "*" },
+        },
+      ),
+    );
+    const headers = {
+      authorization,
+      origin,
+      "content-type": "application/json",
+      "idempotency-key": eventId,
+      "x-request-id": "g-42",
+      "x-forwarded-for": "untrusted",
+      "x-internal-signature": "untrusted",
+    };
+    const res = await handle(
+      request(`/api/events/${eventId}/book?note=ok`, {
+        method: "POST",
+        headers,
+        body: '{"tickets":2}',
+      }),
+      settings,
+    );
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ error: { code: "DB_UNAVAILABLE" } });
+    expect(res.headers.get("retry-after")).toBe("2");
+    expect(res.headers.get("x-request-id")).toBe("g-42");
+    expect(res.headers.get("access-control-allow-origin")).toBe(origin);
+    const forwarded = forward.mock.calls[0]?.[0];
+    expect(forwarded?.url).toBe(`${backend}/api/events/${eventId}/book?note=ok`);
+    expect(forwarded?.headers.get("idempotency-key")).toBe(eventId);
+    expect(forwarded?.headers.get("authorization")).toBe(authorization);
+    expect(forwarded?.headers.get("x-forwarded-for")).toBeNull();
+    expect(forwarded?.headers.get("x-internal-signature")).toBeNull();
+    expect(await forwarded?.text()).toBe('{"tickets":2}');
+  });
+
+  it("handles exact-origin route-aware preflights without calling the origin", async () => {
+    const { forward, handle } = harness();
+    const headers = {
+      origin,
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "authorization,content-type,idempotency-key",
+    };
+    const path = `/api/events/${eventId}/book`;
+    const ok = await handle(request(path, { method: "OPTIONS", headers }), settings);
+    expect(ok.status).toBe(204);
+    expect(ok.headers.get("access-control-allow-origin")).toBe(origin);
+    expect(ok.headers.get("vary")).toContain("Origin");
+    const denied = await handle(
+      request(path, { method: "OPTIONS", headers: { ...headers, origin: "https://other.example.com" } }),
+      settings,
+    );
+    expect(denied.status).toBe(403);
+    expect(denied.headers.get("access-control-allow-origin")).toBeNull();
+    expect(
+      (
+        await handle(
+          request(path, {
+            method: "OPTIONS",
+            headers: { ...headers, "access-control-request-headers": "x-internal-signature" },
+          }),
+          settings,
+        )
+      ).status,
+    ).toBe(403);
+    expect(forward).not.toHaveBeenCalled();
+  });
+
+  it("routes auth before verification while protecting existing read paths and isolating new routes", async () => {
+    const { forward, verify, handle } = harness();
+    expect(
+      (
+        await handle(
+          request("/api/auth/login", {
+            method: "POST",
+            body: '{"email":"user@example.com","password":"secret"}',
+            headers: { "content-type": "application/json" },
+          }),
+          settings,
+        )
+      ).status,
+    ).toBe(200);
+    expect(verify).not.toHaveBeenCalled();
+    expect((await handle(request("/api/events/search"), settings)).status).toBe(401);
+    expect(
+      (await handle(request("/api/events/search", { headers: { authorization } }), settings)).status,
+    ).toBe(200);
+    expect(
+      (await handle(request("/internal/booking-requests/admit", { method: "POST" }), settings)).status,
+    ).toBe(404);
+    expect(
+      (
+        await handle(
+          request(`/api/events/${eventId}/waiting-room/me`, { headers: { authorization } }),
+          settings,
+        )
+      ).status,
+    ).toBe(503);
+    expect(
+      (await handle(request("/api/events/invalid", { headers: { authorization } }), settings)).status,
+    ).toBe(400);
+    expect(forward).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects non-JSON and bounds actual bodies even without Content-Length", async () => {
+    const { forward, handle } = harness();
+    const validPath = "/api/auth/login";
+    const oversized = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(32 * 1024));
+        controller.enqueue(new Uint8Array(1));
+        controller.close();
+      },
+    });
+    expect((await handle(request(validPath, { method: "POST", body: "plain" }), settings)).status).toBe(415);
+    expect(
+      (
+        await handle(
+          request(validPath, {
+            method: "POST",
+            body: oversized,
+            headers: { "content-type": "application/json" },
+          }),
+          settings,
+        )
+      ).status,
+    ).toBe(413);
+    expect(forward).not.toHaveBeenCalled();
+  });
+
+  it("does not follow upstream redirects or retry writes after a timeout", async () => {
+    const { forward, handle } = harness();
+    const create = request("/api/auth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    forward.mockResolvedValueOnce(Response.redirect("https://other.example.com", 307));
+    expect((await handle(create.clone(), settings)).status).toBe(502);
+    const attempt = forward.mock.calls[0]?.[0];
+    expect(attempt?.redirect).toBe("manual");
+    forward.mockImplementationOnce(async () => {
+      throw new DOMException("Aborted", "TimeoutError");
+    });
+    expect((await handle(create, settings)).status).toBe(503);
+    expect(forward).toHaveBeenCalledTimes(2);
+  });
+});
