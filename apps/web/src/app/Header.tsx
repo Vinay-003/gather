@@ -8,15 +8,18 @@ const linkClass = ({ isActive }: { isActive: boolean }) =>
 export function Header({ user, onSignOut }: { user: UserDto | null; onSignOut: () => void }) {
   return (
     <header className="border-b border-line bg-surface">
-      <div className="mx-auto flex max-w-[1200px] flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2 sm:px-6">
+      <div className="page-shell grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-2 md:grid-cols-[auto_minmax(0,1fr)_auto]">
         <Link
           to="/events"
-          className="mr-2 inline-flex min-h-11 items-center gap-2 text-xl font-extrabold tracking-tight text-pine"
+          className="inline-flex min-h-11 items-center gap-2 justify-self-start text-xl font-extrabold tracking-tight text-pine md:mr-2"
         >
           <Ticket className="h-6 w-6" aria-hidden />
           Gather
         </Link>
-        <nav aria-label="Primary" className="flex flex-wrap items-center gap-1">
+        <nav
+          aria-label="Primary"
+          className="col-span-full row-start-2 flex flex-wrap items-center gap-1 md:col-span-1 md:col-start-2 md:row-start-1"
+        >
           <NavLink to="/events" className={linkClass}>
             Discover
           </NavLink>
@@ -29,11 +32,11 @@ export function Header({ user, onSignOut }: { user: UserDto | null; onSignOut: (
             </NavLink>
           ) : null}
         </nav>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="col-start-2 row-start-1 flex items-center gap-2 md:col-start-3">
           {user ? (
             <>
               <span
-                className="hidden text-sm text-muted sm:inline"
+                className="hidden max-w-40 truncate text-sm text-muted md:block"
                 aria-label={`Signed in as ${user.displayName}`}
               >
                 {user.displayName}
@@ -41,7 +44,7 @@ export function Header({ user, onSignOut }: { user: UserDto | null; onSignOut: (
               <button
                 type="button"
                 onClick={onSignOut}
-                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-ink hover:bg-line/60"
+                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-sm font-semibold text-ink hover:bg-line/60"
               >
                 <LogOut className="h-4 w-4" aria-hidden />
                 Sign out

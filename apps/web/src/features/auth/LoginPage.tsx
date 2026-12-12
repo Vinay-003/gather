@@ -119,7 +119,7 @@ export function AuthShell({
   footer?: React.ReactNode;
 }) {
   return (
-    <main className="mx-auto grid max-w-[1200px] gap-8 px-4 py-10 sm:px-6 lg:grid-cols-2 lg:items-center">
+    <main className="page-shell grid gap-8 py-10 lg:grid-cols-2 lg:items-center">
       <div className="order-2 lg:order-1">
         <h1 className="font-serif text-3xl leading-tight text-ink sm:text-4xl">{title}</h1>
         <p className="mt-3 max-w-md text-base text-muted">{intro}</p>

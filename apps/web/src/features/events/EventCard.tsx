@@ -28,7 +28,7 @@ export function EventCard({ event, onBook }: { event: EventDto; onBook: (event: 
       <Link to={`/events/${event.id}`} className="block" aria-label={`View ${event.name}`}>
         <CategoryArt category={event.category} className="aspect-[16/9] w-full" />
       </Link>
-      <div className="flex flex-1 flex-col p-4">
+      <div className="flex flex-1 flex-col wrap-anywhere p-4">
         <p className="text-xs font-bold uppercase tracking-wide text-pine">
           {CATEGORY_LABELS[event.category]}
         </p>
@@ -39,7 +39,7 @@ export function EventCard({ event, onBook }: { event: EventDto; onBook: (event: 
         </h3>
         <p className="mt-1 text-sm text-muted">{formatDateTimeIST(event.startsAt)}</p>
         <p className="text-sm text-muted">{event.venue}</p>
-        <div className="mt-3 flex items-baseline justify-between gap-2">
+        <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2">
           <p className="text-lg font-extrabold text-ink">{formatPrice(event.ticketPrice)}</p>
           {soldOut ? (
             <p className="text-sm font-bold text-danger">Sold out</p>

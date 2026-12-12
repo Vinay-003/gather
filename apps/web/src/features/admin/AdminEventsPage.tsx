@@ -33,7 +33,7 @@ export function AdminEventsPage() {
   });
 
   return (
-    <main className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6">
+    <main className="page-shell py-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-serif text-3xl text-ink sm:text-4xl">Events</h1>
@@ -63,7 +63,7 @@ export function AdminEventsPage() {
         ) : (
           <>
             {/* Desktop table */}
-            <div className="hidden overflow-hidden rounded-xl border border-line bg-surface md:block">
+            <div className="hidden overflow-hidden rounded-xl border border-line bg-surface xl:block">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-line bg-paper text-muted">
                   <tr>
@@ -79,8 +79,8 @@ export function AdminEventsPage() {
                 <tbody>
                   {data.items.map((event) => (
                     <tr key={event.id} className="border-b border-line/70 last:border-0">
-                      <td className="px-4 py-3 font-mono font-semibold">{event.code}</td>
-                      <td className="px-4 py-3 font-semibold text-ink">{event.name}</td>
+                      <td className="wrap-anywhere px-4 py-3 font-mono font-semibold">{event.code}</td>
+                      <td className="wrap-anywhere px-4 py-3 font-semibold text-ink">{event.name}</td>
                       <td className="px-4 py-3">{CATEGORY_LABELS[event.category]}</td>
                       <td className="px-4 py-3">{formatDateTimeIST(event.startsAt)}</td>
                       <td className="px-4 py-3">{formatPrice(event.ticketPrice)}</td>
@@ -101,11 +101,11 @@ export function AdminEventsPage() {
             </div>
 
             {/* Mobile stacked cards */}
-            <ul className="space-y-3 md:hidden">
+            <ul className="space-y-3 xl:hidden">
               {data.items.map((event) => (
                 <li key={event.id} className="rounded-xl border border-line bg-surface p-4">
-                  <p className="font-mono text-xs font-bold text-muted">{event.code}</p>
-                  <h2 className="mt-0.5 font-bold text-ink">{event.name}</h2>
+                  <p className="wrap-anywhere font-mono text-xs font-bold text-muted">{event.code}</p>
+                  <h2 className="mt-0.5 wrap-anywhere font-bold text-ink">{event.name}</h2>
                   <p className="mt-1 text-sm text-muted">
                     {CATEGORY_LABELS[event.category]} · {formatDateTimeIST(event.startsAt)}
                   </p>
@@ -124,7 +124,7 @@ export function AdminEventsPage() {
             </ul>
 
             {data.total > pageSize ? (
-              <nav aria-label="Pagination" className="mt-6 flex items-center justify-center gap-3">
+              <nav aria-label="Pagination" className="mt-6 flex flex-wrap items-center justify-center gap-3">
                 <Button variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
                   Previous
                 </Button>
@@ -200,7 +200,7 @@ function EventActions({
   onDelete: () => void;
 }) {
   return (
-    <div className="flex flex-wrap gap-1.5 md:justify-end">
+    <div className="flex flex-wrap gap-1.5 xl:justify-end">
       <Link
         to={`/admin/events/${event.id}/edit`}
         className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-line px-3 text-sm font-semibold hover:border-pine"
