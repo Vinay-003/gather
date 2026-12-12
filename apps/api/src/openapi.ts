@@ -32,6 +32,38 @@ const pageParams = [
   { name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 12 } },
 ];
 
+const saleConfig = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "eventId",
+    "saleGeneration",
+    "bookingMode",
+    "queuePolicy",
+    "saleStatus",
+    "waitingRoomOpensAt",
+    "saleOpensAt",
+    "saleClosesAt",
+    "maxTicketsPerUser",
+    "admissionBatchSize",
+  ],
+  properties: {
+    eventId: { type: "string", format: "uuid" },
+    saleGeneration: { type: "string", format: "uuid" },
+    bookingMode: { type: "string", enum: ["DIRECT", "QUEUED"] },
+    queuePolicy: { type: "string", enum: ["FIFO", "RANDOMIZED_PREQUEUE_FIFO"] },
+    saleStatus: {
+      type: "string",
+      enum: ["DRAFT", "WAITING_ROOM_OPEN", "SALE_OPEN", "PAUSED", "SOLD_OUT", "CLOSED"],
+    },
+    waitingRoomOpensAt: { type: ["string", "null"], format: "date-time" },
+    saleOpensAt: { type: ["string", "null"], format: "date-time" },
+    saleClosesAt: { type: ["string", "null"], format: "date-time" },
+    maxTicketsPerUser: { type: "integer", minimum: 1, maximum: 1_000_000 },
+    admissionBatchSize: { type: "integer", minimum: 1, maximum: 100 },
+  },
+};
+
 const eventDto = {
   type: "object",
   required: [
@@ -291,6 +323,14 @@ export function createOpenApi(config: Config) {
           security: authHeader,
           parameters: idParam,
           responses: { 204: { description: "Deleted" }, 403: err, 404: err, 409: err },
+        },
+      },
+      "/api/events/{id}/sale": {
+        get: {
+          summary: "Get the current sale configuration for an active event",
+          security: authHeader,
+          parameters: idParam,
+          responses: { 200: responses("Current sale", saleConfig), 400: err, 401: err, 404: err },
         },
       },
       "/api/admin/events": {
