@@ -12,3 +12,11 @@ Baseline `599f560497748fc8a83a4be4265f1b4153adedc0`.
 | Queue failure fields only belong to rejected requests | After `22b2c37` | `cfca91e` | A pending update incorrectly accepted failure data before the fix; migration tests pass with the constraint and public grant revocation. |
 
 The worker, durable object, admission, outbox delivery and activation controls are not implemented yet. Schema checks do not themselves provide FIFO, lease fencing or booking identity checks.
+
+## Phase 2 edge gateway
+
+| Behavior | RED | GREEN | Evidence |
+| --- | --- | --- | --- |
+| Verify existing HS256 access tokens at the edge | `2f4e538` | `50ee612` | Worker runtime tests cover signature, algorithm, expiry, issuer, audience and UUID subject. |
+| Route validated requests to the fixed origin | `bdef4af` | `4ab1c5e` | Gateway Worker tests cover routes, CORS, payload bounds, forwarding, timeout and redirect handling. A real local Wrangler process verified a signed token and a forged token. |
+| Preserve bodyless cancellation requests | `1057faf` | `61eb9bd` | Real curl exposed a 415 regression. The empty-stream test failed first and passed after the fix; a 43-request curl retest passed. |
