@@ -76,6 +76,14 @@ export class BookingsService {
 
         if (!event || event.deletedAt) throw AppError.notFound("Event not found");
 
+        const sale = await client.query<{ booking_mode: string }>(
+          "SELECT booking_mode FROM event_sales WHERE event_id = $1 AND is_current",
+          [eventId],
+        );
+        if (sale.rows[0]?.booking_mode === "QUEUED") {
+          throw AppError.conflict("WAITING_ROOM_REQUIRED", "Join the waiting room to book this event");
+        }
+
         // DB clock read AFTER acquiring the lock: a request that waited on
         // the lock must be judged against the time when it actually holds
         // the lock, not when it started waiting.
