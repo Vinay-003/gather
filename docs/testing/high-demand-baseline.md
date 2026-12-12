@@ -10,12 +10,14 @@ Baseline: `599f560497748fc8a83a4be4265f1b4153adedc0` (GitHub main, including PRs
 | API coverage | 88.19% lines, 81.88% branches |
 | Web component tests | 9 passed |
 | Headed Chromium browser journeys | 12 passed |
-| Brave click testing | Blocked: browser connector reported local browser access unavailable |
-| Independent curl flows | Readiness 200 and anonymous events 401; remaining flows pending |
+| Brave click testing | Registration form submitted empty in native Brave; all three validation messages appeared |
+| Independent HTTP flows | 40 scenarios passed, 809 HTTP responses across two API processes and isolated PostgreSQL 16.16 |
 | Docker Compose | PostgreSQL 16 container healthy; seed succeeded |
 | k6 | 2.4.0 installed and version checked; load tests pending |
 
 Commands: `corepack pnpm install --frozen-lockfile`, `corepack pnpm lint`, `corepack pnpm format:check`, `corepack pnpm -r run typecheck`, `corepack pnpm --filter @gather/api exec vitest run --coverage`, `corepack pnpm --filter @gather/web test`, and `corepack pnpm --filter @gather/web exec playwright test --headed`. The database URL pointed to a newly created local test database, never production.
+
+The independent HTTP harness was run from the earlier checkout at `6bc3220`, whose application and package trees match this baseline. It used Node 22.22.2, two server processes and five database connections per process. The JSON evidence is stored locally at `.gather-audit-tools/v2-phase0-http.json`. Direct curl checks returned 200 for readiness and 401 for anonymous event listing; the broader HTTP harness used Node HTTP requests, not curl.
 
 The existing booking service locks the event row before checking replay, the database clock and available seats. It decrements inventory and inserts the price snapshot in one PostgreSQL transaction. A unique user/idempotency key prevents duplicate bookings, including cross-event collisions. Cancellation locks event then booking and restores seats once. The runtime pool bounds acquisition and lock times. Authentication uses short-lived JWTs with roles resolved from PostgreSQL; the browser keeps its token in memory.
 
