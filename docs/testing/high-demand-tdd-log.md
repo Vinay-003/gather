@@ -40,9 +40,17 @@ At this point the worker and Durable Object did not exist. Schema checks alone d
 | Route authenticated queue joins and status requests | `21af7b6` | `1cfc411` | Worker-runtime gateway tests exercise origin authorization, generation isolation and replay. |
 | Reject invalid sale windows before consuming a challenge | `da6f205` | `df914e9` | Gateway and Durable Object use the same window policy. |
 | Guide clients to poll more slowly | `a9ac04e` | `df914e9` | Waiting-room tests verify 15 seconds near the cursor and 30 seconds farther back. This is guidance, not an enforced global load limit. |
+| Bound stalled request and sale response bodies | `403b6d4` | `e9c7832` | Worker tests cover stalled streams and oversized sale responses. Real HTTP retesting remains pending. |
 
 ## Phase 5 admission foundation (in progress)
 
 | Behavior | RED | GREEN | Evidence |
 | --- | --- | --- | --- |
 | Persist and acknowledge one FIFO admission head | `3e8246e` | `cd3269e` | Worker-runtime SQLite tests cover concurrent retries, eviction, stable admission identity, ordered acknowledgment and bounded outstanding requests. Delivery and scheduling are not wired. |
+| Recover a prepared head after a pause | `d3db106` | `be0367d` | Worker tests cover recovery after pause and eviction without allowing a new admission. |
+
+## Phase 6 service authentication foundation (in progress)
+
+| Behavior | RED | GREEN | Evidence |
+| --- | --- | --- | --- |
+| Sign and verify bounded internal requests | `47ef69c` | `8bd408c` | Contract tests cover canonical request integrity, timestamps and keys. Durable nonce claims, peer enforcement and integration remain pending. |
