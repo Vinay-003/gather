@@ -32,6 +32,28 @@ function setup(eventId = crypto.randomUUID(), saleGeneration = crypto.randomUUID
 }
 
 describe("SQLite waiting room", () => {
+  it("recovers a prepared head after closure and degraded readiness without preparing another", async () => {
+    const { stub, getStub, sale, input } = setup();
+    await stub.join(input(), sale);
+    await stub.join(input(), sale);
+    const ready = { backendHealthy: true, inventoryAvailable: true };
+    const prepared = await stub.prepareAdmission(sale, ready);
+    if (prepared.kind !== "prepared") throw new Error(prepared.kind);
+    await evictDurableObject(stub);
+    const restarted = getStub();
+    const paused = { ...sale, saleStatus: "PAUSED" as const };
+    const unavailable = { backendHealthy: false, inventoryAvailable: false };
+    expect(await restarted.prepareAdmission(paused, unavailable)).toEqual(prepared);
+    expect(
+      await restarted.acknowledgeAdmission({
+        eventId: sale.eventId,
+        saleGeneration: sale.saleGeneration,
+        admissionId: prepared.admission.admissionId,
+        bookingRequestId: crypto.randomUUID(),
+      }),
+    ).toEqual({ kind: "acknowledged" });
+    expect(await restarted.prepareAdmission(paused, unavailable)).toEqual({ kind: "paused" });
+  });
   it("persists one head admission and retries the same payload across eviction before advancing", async () => {
     const { stub, getStub, sale, input } = setup();
     const first = input(2);
