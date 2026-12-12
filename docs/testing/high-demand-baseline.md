@@ -10,10 +10,10 @@ Baseline: `599f560497748fc8a83a4be4265f1b4153adedc0` (GitHub main, including PRs
 | API coverage | 88.19% lines, 81.88% branches |
 | Web component tests | 9 passed |
 | Headed Chromium browser journeys | 12 passed |
-| Brave click testing | Pending |
-| Independent curl flows | Pending |
-| Docker Compose | Docker Desktop installed; daemon readiness pending |
-| k6 | Installation in progress |
+| Brave click testing | Blocked: browser connector reported local browser access unavailable |
+| Independent curl flows | Readiness 200 and anonymous events 401; remaining flows pending |
+| Docker Compose | PostgreSQL 16 container healthy; seed succeeded |
+| k6 | 2.4.0 installed and version checked; load tests pending |
 
 Commands: `corepack pnpm install --frozen-lockfile`, `corepack pnpm lint`, `corepack pnpm format:check`, `corepack pnpm -r run typecheck`, `corepack pnpm --filter @gather/api exec vitest run --coverage`, `corepack pnpm --filter @gather/web test`, and `corepack pnpm --filter @gather/web exec playwright test --headed`. The database URL pointed to a newly created local test database, never production.
 
