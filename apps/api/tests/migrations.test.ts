@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { runMigrations } from "../src/infrastructure/db/migrate.js";
 import { makePool } from "./helpers.js";
@@ -19,11 +20,133 @@ it("rolls back an incomplete migration and records it only after a successful re
     expect((await pool.query("SELECT to_regtype('user_role') AS role")).rows).toEqual([{ role: null }]);
 
     await pool.query("DROP TABLE users");
-    expect(await runMigrations(pool)).toEqual(["0001_init.sql"]);
+    expect(await runMigrations(pool)).toEqual(["0001_init.sql", "0002_high_demand.sql"]);
     expect(await runMigrations(pool)).toEqual([]);
-    expect((await pool.query("SELECT version FROM schema_migrations")).rows).toEqual([
+    expect((await pool.query("SELECT version FROM schema_migrations ORDER BY version")).rows).toEqual([
       { version: "0001_init.sql" },
+      { version: "0002_high_demand.sql" },
     ]);
+  } finally {
+    try {
+      await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    } finally {
+      await pool.end();
+    }
+  }
+});
+
+it("adds high-demand tables to a populated baseline and preserves inventory and history", async () => {
+  const pool = makePool(1);
+  const schema = `migration_${randomUUID().replaceAll("-", "")}`;
+  try {
+    await pool.query(`CREATE SCHEMA ${schema}`);
+    await pool.query(`SET search_path TO ${schema}`);
+    await pool.query(
+      readFileSync(new URL("../src/infrastructure/db/migrations/0001_init.sql", import.meta.url), "utf8"),
+    );
+    await pool.query(
+      "CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT now())",
+    );
+    await pool.query("INSERT INTO schema_migrations (version) VALUES ('0001_init.sql')");
+    const userId = randomUUID();
+    const eventId = randomUUID();
+    const bookingId = randomUUID();
+    const saleGeneration = randomUUID();
+    const idempotencyKey = randomUUID();
+    await pool.query(
+      "INSERT INTO users (id,email,display_name,password_hash) VALUES ($1,'legacy@example.test','Legacy','fixture')",
+      [userId],
+    );
+    await pool.query(
+      `INSERT INTO events (id,code,name,venue,category,starts_at,price_paise,capacity,available_seats)
+       VALUES ($1,'LEGACY','Legacy concert','Hall','CONCERT',now()+interval '1 day',200,2,1)`,
+      [eventId],
+    );
+    await pool.query(
+      `INSERT INTO bookings (id,user_id,event_id,tickets,unit_price_paise,total_price_paise,booked_at,idempotency_key)
+       VALUES ($1,$2,$3,1,200,200,now(),$4)`,
+      [bookingId, userId, eventId, idempotencyKey],
+    );
+
+    expect(await runMigrations(pool)).toEqual(["0002_high_demand.sql"]);
+    expect(await runMigrations(pool)).toEqual([]);
+    expect((await pool.query("SELECT id, available_seats FROM events")).rows).toEqual([
+      { id: eventId, available_seats: 1 },
+    ]);
+    expect((await pool.query("SELECT id, idempotency_key FROM bookings")).rows).toEqual([
+      { id: bookingId, idempotency_key: idempotencyKey },
+    ]);
+    expect((await pool.query("SELECT * FROM event_sales")).rows).toEqual([]);
+
+    const createSale = (generation: string, current: boolean) =>
+      pool.query("INSERT INTO event_sales (event_id,sale_generation,is_current) VALUES ($1,$2,$3)", [
+        eventId,
+        generation,
+        current,
+      ]);
+    await createSale(saleGeneration, true);
+    await createSale(randomUUID(), false);
+    await expect(createSale(randomUUID(), true)).rejects.toMatchObject({ code: "23505" });
+
+    const admissionId = randomUUID();
+    const insertRequest = (generation: string, sequence: number, quantity = 1, admission = randomUUID()) =>
+      pool.query(
+        `INSERT INTO booking_requests
+         (event_id,sale_generation,user_id,waiting_entry_id,admission_id,sequence_number,idempotency_key,requested_quantity,payload_hash)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        [
+          eventId,
+          generation,
+          userId,
+          randomUUID(),
+          admission,
+          sequence,
+          randomUUID(),
+          quantity,
+          "a".repeat(64),
+        ],
+      );
+    await expect(insertRequest(randomUUID(), 1)).rejects.toMatchObject({ code: "23503" });
+    await expect(insertRequest(saleGeneration, 1, 0)).rejects.toMatchObject({ code: "23514" });
+    const requestId = (await insertRequest(saleGeneration, 1, 1, admissionId)).rows[0].id;
+    await expect(insertRequest(saleGeneration, 2, 1, admissionId)).rejects.toMatchObject({ code: "23505" });
+    await expect(insertRequest(saleGeneration, 1)).rejects.toMatchObject({ code: "23505" });
+    await expect(
+      pool.query("UPDATE booking_requests SET status='PROCESSING' WHERE id=$1", [requestId]),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      pool.query(
+        "UPDATE booking_requests SET status='CONFIRMED', completed_at=now(), booking_id=$2 WHERE id=$1",
+        [requestId, bookingId],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+    await pool.query(
+      `UPDATE booking_requests SET status='PROCESSING', lease_owner='worker', lease_expires_at=now()+interval '1 minute',
+       processing_started_at=now(), attempt_count=1 WHERE id=$1`,
+      [requestId],
+    );
+    await pool.query(
+      `UPDATE booking_requests SET status='CONFIRMED', completed_at=now(), booking_id=$2,
+       lease_owner=NULL, lease_expires_at=NULL WHERE id=$1`,
+      [requestId, bookingId],
+    );
+    await expect(
+      pool.query(
+        "UPDATE booking_requests SET status='PENDING', booking_id=NULL, completed_at=NULL WHERE id=$1",
+        [requestId],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+    await pool.query(
+      `INSERT INTO booking_outbox (event_type,aggregate_id,event_id,sale_generation,payload)
+       VALUES ('BOOKING_CONFIRMED',$1,$2,$3,'{}')`,
+      [requestId, eventId, saleGeneration],
+    );
+    await expect(pool.query("UPDATE booking_outbox SET payload='[]'")).rejects.toMatchObject({
+      code: "23514",
+    });
+    await expect(pool.query("UPDATE booking_outbox SET lease_owner='dispatcher'")).rejects.toMatchObject({
+      code: "23514",
+    });
   } finally {
     try {
       await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
