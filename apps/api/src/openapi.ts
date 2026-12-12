@@ -1,5 +1,7 @@
 import type { Express } from "express";
+import { waitingRoomJoinSchema, waitingRoomStatusSchema } from "@gather/contracts";
 import swaggerUi from "swagger-ui-express";
+import { z } from "zod";
 import type { Config } from "./config/env.js";
 
 const errorSchema = {
@@ -61,6 +63,24 @@ const saleConfig = {
     saleClosesAt: { type: ["string", "null"], format: "date-time" },
     maxTicketsPerUser: { type: "integer", minimum: 1, maximum: 1_000_000 },
     admissionBatchSize: { type: "integer", minimum: 1, maximum: 100 },
+  },
+};
+
+const waitingStatus = z.toJSONSchema(waitingRoomStatusSchema);
+const waitingJoin = z.toJSONSchema(waitingRoomJoinSchema);
+const waitingStatusOperation = {
+  summary: "Get the authenticated user's waiting-room entry (gateway only)",
+  description:
+    "Requires the edge gateway and an enabled waiting room. The API origin does not serve this route.",
+  security: authHeader,
+  parameters: idParam,
+  responses: {
+    200: responses("Waiting-room entry", waitingStatus),
+    400: err,
+    401: err,
+    404: err,
+    429: err,
+    503: err,
   },
 };
 
@@ -333,6 +353,28 @@ export function createOpenApi(config: Config) {
           responses: { 200: responses("Current sale", saleConfig), 400: err, 401: err, 404: err },
         },
       },
+      "/api/events/{id}/waiting-room/join": {
+        post: {
+          summary: "Join the waiting room (gateway only)",
+          description:
+            "Requires the edge gateway and an enabled waiting room. A new entry returns 202; an identical retry returns 200. Hosted new joins require Turnstile. Joining does not reserve a seat.",
+          security: authHeader,
+          parameters: idParam,
+          requestBody: { required: true, content: { "application/json": { schema: waitingJoin } } },
+          responses: {
+            200: responses("Existing entry", waitingStatus),
+            202: responses("New entry", waitingStatus),
+            400: err,
+            401: err,
+            404: err,
+            409: err,
+            429: err,
+            503: err,
+          },
+        },
+      },
+      "/api/events/{id}/waiting-room/me": { get: waitingStatusOperation },
+      "/api/events/{id}/waiting-room/status": { get: waitingStatusOperation },
       "/api/admin/events": {
         get: {
           summary: "Admin list including past events (admin)",
