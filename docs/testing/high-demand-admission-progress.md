@@ -1,0 +1,22 @@
+# Admission and internal authentication: progress
+
+As of 13 December 2026, admission and execution remain incomplete and the
+high-demand feature is disabled by default. The Durable Object persists one
+FIFO delivery head and can recover that same admission ID after eviction or a
+sale pause. PostgreSQL separately validates contiguous admission order under
+event and sale locks and returns the original request for an exact retry.
+
+The Express internal admission endpoint authenticates the raw bounded body with
+HMAC and claims the transport nonce in the same transaction as the admission.
+Real local curl requests against Express and disposable PostgreSQL verified a
+valid request, rejection of a repeated nonce and a tampered body, and a fresh
+nonce retry returning the same booking-request ID. Database inspection found one
+request and unchanged inventory. Endpoint tests additionally cover concurrent
+nonce replay and transaction rollback. Workspace lint, format and typecheck
+passed after integration.
+
+These checks do not yet prove Durable Object-to-PostgreSQL delivery or a booking.
+Delivery scheduling, outbox reconciliation, execution leases and fencing,
+nonce cleanup scheduling, internal traffic protection and a full queued browser
+journey still need implementation and verification. A sale-generation fence and
+recovery of earlier-generation entries are prerequisites for mode transitions.
