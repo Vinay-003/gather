@@ -121,3 +121,8 @@ it("does not expose the endpoint without a configured key", async () => {
     ).status,
   ).toBe(404);
 });
+
+it("rejects oversized or compressed bodies without reporting an internal server error", async () => {
+  expect((await request(app).post(path).set("content-type", "application/json").send("x".repeat(33_000))).status).toBe(413);
+  expect((await request(app).post(path).set("content-type", "application/json").set("content-encoding", "gzip").send("x")).status).toBe(415);
+});
