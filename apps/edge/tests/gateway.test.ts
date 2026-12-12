@@ -28,6 +28,48 @@ function harness(timeoutMs = 12_000) {
 }
 
 describe("gateway", () => {
+  it("bounds stalled incoming and upstream sale bodies", async () => {
+    const stalled = () => new ReadableStream<Uint8Array>({ start() {} });
+    const { handle } = harness(20);
+    const incoming = handle(
+      request("/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: stalled(),
+      }),
+      settings,
+    );
+    expect(
+      await Promise.race([
+        incoming.then((r) => r.status),
+        new Promise((resolve) => setTimeout(() => resolve("hung"), 250)),
+      ]),
+    ).toBe(503);
+    const forward = vi.fn(
+      async () => new Response(stalled(), { headers: { "content-type": "application/json" } }),
+    );
+    const verify = vi.fn(async () => ({ sub: eventId }));
+    const waiting = gateway.createGateway({ forward, verify, timeoutMs: 20 })(
+      request(`/api/events/${eventId}/waiting-room/me`, { headers: { authorization } }),
+      {
+        ...settings,
+        HIGH_DEMAND_BOOKING_ENABLED: "true",
+        WAITING_ROOM: {
+          getByName: () => ({
+            getEntry: async () => null,
+            findJoin: async () => ({ kind: "missing" as const }),
+            join: async () => ({ kind: "sale_unavailable" as const }),
+          }),
+        },
+      },
+    );
+    expect(
+      await Promise.race([
+        waiting.then((r) => r.status),
+        new Promise((resolve) => setTimeout(() => resolve("hung"), 250)),
+      ]),
+    ).toBe(503);
+  });
   it("allows Turnstile bypass only if all three origins are loopback", async () => {
     const saleGeneration = "00000000-0000-4000-8000-000000000002";
     const sale = {
