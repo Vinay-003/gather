@@ -17,15 +17,22 @@ Local checks on 13 December 2026:
   isolation and unchanged seats and booking history. After a complete Wrangler
   process restart using the same SQLite persistence directory, three entries kept
   their IDs and positions and a fourth joined at position 4.
+- After the body timeout fix, a separate local Wrangler curl and raw TCP pass
+  confirmed join, replay, status and authentication against a mock origin;
+  oversized and stalled sale responses and a stalled upload returned 503. The
+  two stalled streams timed out in about 12 seconds. This pass did not test
+  PostgreSQL or hosted Turnstile.
 - Native Brave: a disposable customer registered, opened the catalogue and
   selected a fixture event. A temporary same-origin local test page then used
   browser Fetch across CORS to join (202), replay (200, same entry) and read
   status (200, same entry and position). This tested browser network behavior;
   the actual waiting-room user interface is a later phase.
 
-Before rollout, implement origin enforcement of queued mode, admission and execution,
+Before rollout, complete admission and execution,
 stable delivery and reconciliation, and recovery of unresolved older-generation
 entries. Sale changes require a versioned join fence and drain protocol. Polling
 guidance reduces request frequency but does not itself enforce a global load limit.
+The origin now rejects new direct bookings for a queued sale under the event lock;
+future sale transitions must take that lock as well.
 Alarms, backpressure and end-to-end queued bookings depend on the admission phases,
 so this phase has not yet met its full acceptance criteria.
