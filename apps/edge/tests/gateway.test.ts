@@ -28,6 +28,92 @@ function harness(timeoutMs = 12_000) {
 }
 
 describe("gateway", () => {
+  it("uses a bounded auth key based on the edge IP and keeps login and registration distinct", async () => {
+    const { forward, handle } = harness();
+    const limit = vi.fn(async () => ({ success: true }));
+    const config = { ...settings, RATE_LIMIT_ENABLED: "true", AUTH_RATE_LIMIT: { limit } };
+    const headers = {
+      "content-type": "application/json",
+      "cf-connecting-ip": "2001:0DB8:0000:0000:0000:0000:0000:0011",
+      "x-forwarded-for": "192.0.2.99",
+    };
+    const body = { email: "user@example.com", password: "password-12345" };
+    const login = request("/api/auth/login?untrusted=key", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    const register = request("/api/auth/register", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...body, displayName: "Test User" }),
+    });
+    expect((await handle(login, config)).status).toBe(200);
+    expect((await handle(register, config)).status).toBe(200);
+    expect(limit.mock.calls).toEqual([
+      [{ key: "login:ip:2001:db8::11" }],
+      [{ key: "register:ip:2001:db8::11" }],
+    ]);
+    expect(forward).toHaveBeenCalledTimes(2);
+  });
+
+  it("limits authenticated bookings by verified subject and trusted IP with retry instructions", async () => {
+    const { forward, handle } = harness();
+    const userLimit = vi.fn(async () => ({ success: true }));
+    const ipLimit = vi.fn(async () => ({ success: false }));
+    const config = {
+      ...settings,
+      RATE_LIMIT_ENABLED: "true",
+      BOOKING_RATE_LIMIT: { limit: userLimit },
+      AUTHENTICATED_IP_RATE_LIMIT: { limit: ipLimit },
+    };
+    const target = "00000000-0000-4000-8000-000000000002";
+    const reply = await handle(
+      request(`/api/events/${target}/book?ignored=1`, {
+        method: "POST",
+        headers: {
+          origin,
+          authorization,
+          "content-type": "application/json",
+          "cf-connecting-ip": "192.0.2.11",
+        },
+        body: '{"tickets":1}',
+      }),
+      config,
+    );
+    expect(reply.status).toBe(429);
+    expect(reply.headers.get("retry-after")).toBe("60");
+    expect(reply.headers.get("access-control-expose-headers")).toContain("retry-after");
+    expect(await reply.json()).toMatchObject({ error: { code: "RATE_LIMITED" } });
+    expect(userLimit).toHaveBeenCalledWith({ key: `book:user:${eventId}` });
+    expect(ipLimit).toHaveBeenCalledWith({ key: "book:ip:192.0.2.11" });
+    expect(forward).not.toHaveBeenCalled();
+  });
+
+  it("fails closed for missing or unavailable limiters, and bypasses bindings when disabled", async () => {
+    const { forward, handle } = harness();
+    const limit = vi.fn(async () => {
+      throw new Error("binding offline");
+    });
+    const login = () =>
+      request("/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "malformed,192.0.2.27" },
+        body: '{"email":"user@example.com","password":"password-12345"}',
+      });
+    const config = { ...settings, AUTH_RATE_LIMIT: { limit } };
+    const missing = await handle(login(), { ...settings, RATE_LIMIT_ENABLED: "true" });
+    expect(missing.status).toBe(503);
+    const broken = await handle(login(), { ...config, RATE_LIMIT_ENABLED: "true" });
+    expect(broken.status).toBe(503);
+    expect(broken.headers.get("retry-after")).toBe("2");
+    expect(limit).toHaveBeenCalledOnce();
+    expect(limit).toHaveBeenCalledWith({ key: "login:ip:unknown" });
+    expect(forward).not.toHaveBeenCalled();
+    expect((await handle(login(), { ...config, RATE_LIMIT_ENABLED: "false" })).status).toBe(200);
+    expect(limit).toHaveBeenCalledOnce();
+  });
+
   it("forwards a cancellation with an empty request stream and no content type", async () => {
     const { forward, handle } = harness();
     const empty = new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
