@@ -65,3 +65,31 @@ it("serializes independent connections and recovers an identical admission after
   expect(await admitBookingRequest(pool, first)).toEqual(a);
   await expect(admitBookingRequest(pool, input(2))).rejects.toMatchObject({ code: "SALE_NOT_OPEN" });
 });
+
+it("never accepts a later admission ahead of its predecessor across connections", async () => {
+  const first = input();
+  const secondUser = randomUUID();
+  await pool.query(
+    "INSERT INTO users(id,email,display_name,password_hash) VALUES ($1,'second@test.invalid','Second','hash')",
+    [secondUser],
+  );
+  const second = {
+    ...input(2),
+    userId: secondUser,
+    payloadHash: createHash("sha256")
+      .update(JSON.stringify([eventId, saleGeneration, secondUser, 2]))
+      .digest("hex"),
+  };
+  const results = await Promise.allSettled([
+    admitBookingRequest(pool, second),
+    admitBookingRequest(pool, first),
+  ]);
+  expect(results[1]?.status).toBe("fulfilled");
+  if (results[0]?.status === "rejected") {
+    expect(results[0].reason).toMatchObject({ code: "ADMISSION_OUT_OF_ORDER" });
+    await admitBookingRequest(pool, second);
+  }
+  expect(
+    (await pool.query("SELECT sequence_number FROM booking_requests ORDER BY sequence_number")).rows,
+  ).toEqual([{ sequence_number: "1" }, { sequence_number: "2" }]);
+});
