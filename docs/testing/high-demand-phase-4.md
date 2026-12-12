@@ -17,9 +17,11 @@ Local checks on 13 December 2026:
   isolation and unchanged seats and booking history. After a complete Wrangler
   process restart using the same SQLite persistence directory, three entries kept
   their IDs and positions and a fourth joined at position 4.
-- Native Brave checks are in progress; the computer-use connection stalled during
-  registration, so a successful click is not yet established. The waiting-room
-  user interface is a later phase.
+- Native Brave: a disposable customer registered, opened the catalogue and
+  selected a fixture event. A temporary same-origin local test page then used
+  browser Fetch across CORS to join (202), replay (200, same entry) and read
+  status (200, same entry and position). This tested browser network behavior;
+  the actual waiting-room user interface is a later phase.
 
 Before rollout, implement origin enforcement of queued mode, admission and execution,
 stable delivery and reconciliation, and recovery of unresolved older-generation
