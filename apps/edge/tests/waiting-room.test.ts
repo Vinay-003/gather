@@ -1,6 +1,6 @@
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { type SaleConfig, waitingRoomStatusSchema } from "@gather/contracts";
+import { admissionRequestSchema, type SaleConfig, waitingRoomStatusSchema } from "@gather/contracts";
 import { describe, expect, it } from "vitest";
 import { type WaitingRoom, waitingRoomName } from "../src/durable-objects/waiting-room.js";
 
@@ -32,6 +32,88 @@ function setup(eventId = crypto.randomUUID(), saleGeneration = crypto.randomUUID
 }
 
 describe("SQLite waiting room", () => {
+  it("persists one head admission and retries the same payload across eviction before advancing", async () => {
+    const { stub, getStub, sale, input } = setup();
+    const first = input(2);
+    const second = input(1);
+    await stub.join(first, sale);
+    await stub.join(second, sale);
+    const options = { backendHealthy: true, inventoryAvailable: true, maxOutstanding: 2 };
+    const [a, b] = await Promise.all([
+      stub.prepareAdmission(sale, options),
+      stub.prepareAdmission(sale, options),
+    ]);
+    expect(a).toEqual(b);
+    if (a.kind !== "prepared") throw new Error(a.kind);
+    expect(admissionRequestSchema.safeParse(a.admission).success).toBe(true);
+    expect(a.admission).toMatchObject({ sequenceNumber: 1, userId: first.userId, quantity: 2 });
+    expect(await stub.getEntry(first)).toMatchObject({ status: "ADMITTING", position: 1 });
+    expect(await stub.getEntry(second)).toMatchObject({ status: "WAITING", position: 2 });
+
+    await evictDurableObject(stub);
+    const restarted = getStub();
+    expect(await restarted.prepareAdmission(sale, options)).toEqual(a);
+    const ack = {
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      admissionId: a.admission.admissionId,
+      bookingRequestId: crypto.randomUUID(),
+    };
+    expect(await restarted.acknowledgeAdmission({ ...ack, admissionId: crypto.randomUUID() })).toEqual({
+      kind: "not_found",
+    });
+    expect(await restarted.prepareAdmission(sale, options)).toEqual(a);
+    expect(await restarted.acknowledgeAdmission(ack)).toEqual({ kind: "acknowledged" });
+    expect(await restarted.acknowledgeAdmission(ack)).toEqual({ kind: "acknowledged" });
+    expect(await restarted.acknowledgeAdmission({ ...ack, bookingRequestId: crypto.randomUUID() })).toEqual({
+      kind: "conflict",
+    });
+    expect(await restarted.getEntry(first)).toMatchObject({
+      status: "ADMITTED",
+      position: null,
+      bookingRequestId: ack.bookingRequestId,
+    });
+    expect(await restarted.getEntry(second)).toMatchObject({ status: "WAITING", position: 1 });
+    expect(await restarted.prepareAdmission(sale, options)).toMatchObject({
+      kind: "prepared",
+      admission: { sequenceNumber: 2, userId: second.userId, quantity: 1 },
+    });
+  });
+
+  it("pauses preparation outside the sale, without inventory/health, and at the outstanding cap", async () => {
+    const { stub, sale, input } = setup();
+    const options = { backendHealthy: true, inventoryAvailable: true, maxOutstanding: 1 };
+    expect(await stub.prepareAdmission(sale, options)).toEqual({ kind: "empty" });
+    const first = input();
+    const second = input();
+    await stub.join(first, sale);
+    await stub.join(second, sale);
+    expect(await stub.prepareAdmission(sale, { ...options, backendHealthy: false })).toEqual({
+      kind: "paused",
+    });
+    expect(await stub.prepareAdmission(sale, { ...options, inventoryAvailable: false })).toEqual({
+      kind: "paused",
+    });
+    expect(await stub.prepareAdmission({ ...sale, saleStatus: "PAUSED" }, options)).toEqual({
+      kind: "paused",
+    });
+    expect(await stub.prepareAdmission({ ...sale, saleGeneration: crypto.randomUUID() }, options)).toEqual({
+      kind: "sale_mismatch",
+    });
+    const admission = await stub.prepareAdmission(sale, options);
+    if (admission.kind !== "prepared") throw new Error(admission.kind);
+    expect(await stub.prepareAdmission(sale, options)).toEqual(admission);
+    expect(
+      await stub.acknowledgeAdmission({
+        eventId: sale.eventId,
+        saleGeneration: sale.saleGeneration,
+        admissionId: admission.admission.admissionId,
+        bookingRequestId: crypto.randomUUID(),
+      }),
+    ).toEqual({ kind: "acknowledged" });
+    expect(await stub.prepareAdmission(sale, options)).toEqual({ kind: "at_capacity" });
+    expect(await stub.getEntry(second)).toMatchObject({ status: "WAITING", position: 1 });
+  });
   it("recommends slower polling for entries farther from admission", async () => {
     const { stub, input, sale } = setup();
     const results = [];
