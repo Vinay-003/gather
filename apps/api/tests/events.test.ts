@@ -71,6 +71,16 @@ it("exposes only the current sale configuration to authenticated existing users"
   const sale = await request(app).get(`/api/events/${id}/sale`).set(auth);
   expect(sale.status).toBe(200);
   expect(sale.body).toMatchObject({ eventId: id, saleGeneration: generation, bookingMode: "QUEUED" });
+  await pool.query("UPDATE event_sales SET is_current = false WHERE event_id = $1", [id]);
+  expect((await request(app).get(`/api/events/${id}/sale`).set(auth)).status).toBe(404);
+  const replacement = await pool.query(
+    "INSERT INTO event_sales(event_id) VALUES ($1) RETURNING sale_generation",
+    [id],
+  );
+  const current = await request(app).get(`/api/events/${id}/sale`).set(auth);
+  expect(current.body.saleGeneration).toBe(replacement.rows[0].sale_generation);
+  await pool.query("UPDATE events SET deleted_at = now() WHERE id = $1", [id]);
+  expect((await request(app).get(`/api/events/${id}/sale`).set(auth)).status).toBe(404);
   await pool.query("DELETE FROM users WHERE email='admin@example.com'");
   expect((await request(app).get(`/api/events/${id}/sale`).set(auth)).status).toBe(401);
 });
