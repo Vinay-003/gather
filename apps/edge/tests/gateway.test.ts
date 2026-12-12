@@ -195,6 +195,19 @@ describe("gateway", () => {
     expect(await unavailable.json()).toMatchObject({ error: { code: "TEMPORARILY_UNAVAILABLE" } });
     expect(verifyChallenge.mock.calls[1]).toEqual(verifyChallenge.mock.calls[2]);
     expect(join).toHaveBeenCalledOnce();
+
+    // An existing prequeue start does not make a not-yet-open sale eligible for joins.
+    forward.mockResolvedValueOnce(
+      Response.json({ ...sale, waitingRoomOpensAt: sale.saleOpensAt, saleOpensAt: "2098-01-01T00:00:00Z" }),
+    );
+    expect((await post({ ...input, turnstileToken: "fresh-token" })).status).toBe(409);
+    // A stale waiting-room status also cannot admit a new user once the prequeue window has ended.
+    forward.mockResolvedValueOnce(
+      Response.json({ ...sale, waitingRoomOpensAt: sale.saleOpensAt, saleStatus: "WAITING_ROOM_OPEN" }),
+    );
+    expect((await post({ ...input, turnstileToken: "fresh-token" })).status).toBe(409);
+    expect(verifyChallenge).toHaveBeenCalledTimes(3);
+    expect(join).toHaveBeenCalledOnce();
   });
 
   it("does not call the waiting room or challenge verifier when the origin cannot confirm a sale", async () => {
