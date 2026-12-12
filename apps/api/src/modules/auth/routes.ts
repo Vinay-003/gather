@@ -15,7 +15,10 @@ export interface AuthRouterDeps {
   logger: Logger;
 }
 
-function parseBody<T>(schema: { safeParse: (v: unknown) => { success: true; data: T } | { success: false; error: unknown } }, body: unknown): T {
+function parseBody<T>(
+  schema: { safeParse: (v: unknown) => { success: true; data: T } | { success: false; error: unknown } },
+  body: unknown,
+): T {
   const result = schema.safeParse(body);
   if (!result.success) throw result.error;
   return result.data;

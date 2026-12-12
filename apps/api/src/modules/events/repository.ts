@@ -61,7 +61,8 @@ export function toEventDto(e: EventRecord) {
   };
 }
 
-const COLUMNS = "id, code, name, venue, category, starts_at, price_paise, capacity, available_seats, description, deleted_at";
+const COLUMNS =
+  "id, code, name, venue, category, starts_at, price_paise, capacity, available_seats, description, deleted_at";
 
 export type Executor = Pool | PoolClient;
 
@@ -94,14 +95,33 @@ export class EventsRepository {
 
   async create(
     executor: Executor,
-    input: { code: string; name: string; venue: string; category: EventCategory; startsAt: Date; pricePaise: bigint; availableSeats: number; description: string },
-  ): Promise<EventRecord> {
+    input: {
+      code: string;
+      name: string;
+      venue: string;
+      category: EventCategory;
+      startsAt: Date;
+      pricePaise: bigint;
+      availableSeats: number;
+      description: string;
+    },
+  ): Promise<EventRecord | null> {
     const r = await executor.query<EventRow>(
       `INSERT INTO events (code,name,venue,category,starts_at,price_paise,capacity,available_seats,description)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8) RETURNING ${COLUMNS}`,
-      [input.code, input.name, input.venue, input.category, input.startsAt, input.pricePaise.toString(), input.availableSeats, input.description],
+       SELECT $1,$2,$3,$4,$5,$6,$7,$7,$8
+       WHERE $5::timestamptz > clock_timestamp() RETURNING ${COLUMNS}`,
+      [
+        input.code,
+        input.name,
+        input.venue,
+        input.category,
+        input.startsAt,
+        input.pricePaise.toString(),
+        input.availableSeats,
+        input.description,
+      ],
     );
-    return mapEventRow(r.rows[0]!);
+    return r.rows[0] ? mapEventRow(r.rows[0]) : null;
   }
 
   async findById(id: string, executor: Executor = this.pool): Promise<EventRecord | null> {
@@ -114,7 +134,11 @@ export class EventsRepository {
     return r.rows[0] ? mapEventRow(r.rows[0]) : null;
   }
 
-  async list(filters: EventFilters, page: number, pageSize: number): Promise<{ items: EventRecord[]; total: number }> {
+  async list(
+    filters: EventFilters,
+    page: number,
+    pageSize: number,
+  ): Promise<{ items: EventRecord[]; total: number }> {
     const clauses: string[] = ["deleted_at IS NULL"];
     const params: unknown[] = [];
     const add = (v: unknown) => {
@@ -127,14 +151,19 @@ export class EventsRepository {
     if (filters.category) clauses.push(`category = ${add(filters.category)}`);
     if (filters.from) clauses.push(`starts_at >= ${add(filters.from)}`);
     if (filters.toExclusive) clauses.push(`starts_at < ${add(filters.toExclusive)}`);
-    if (filters.minPricePaise !== undefined) clauses.push(`price_paise >= ${add(filters.minPricePaise.toString())}`);
-    if (filters.maxPricePaise !== undefined) clauses.push(`price_paise <= ${add(filters.maxPricePaise.toString())}`);
+    if (filters.minPricePaise !== undefined)
+      clauses.push(`price_paise >= ${add(filters.minPricePaise.toString())}`);
+    if (filters.maxPricePaise !== undefined)
+      clauses.push(`price_paise <= ${add(filters.maxPricePaise.toString())}`);
     if (filters.q) {
       const pattern = `%${escapeLike(filters.q)}%`;
       clauses.push(`(name ILIKE ${add(pattern)} ESCAPE '\\' OR venue ILIKE ${add(pattern)} ESCAPE '\\')`);
     }
     const where = clauses.join(" AND ");
-    const totalResult = await this.pool.query<{ c: string }>(`SELECT count(*)::text AS c FROM events WHERE ${where}`, params);
+    const totalResult = await this.pool.query<{ c: string }>(
+      `SELECT count(*)::text AS c FROM events WHERE ${where}`,
+      params,
+    );
     const offset = (page - 1) * pageSize;
     const itemsResult = await this.pool.query<EventRow>(
       `SELECT ${COLUMNS} FROM events WHERE ${where} ORDER BY starts_at ASC, id ASC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
@@ -146,23 +175,40 @@ export class EventsRepository {
   async update(
     client: PoolClient,
     id: string,
-    input: { code: string; name: string; venue: string; category: EventCategory; startsAt: Date; pricePaise: bigint; description: string },
-  ): Promise<EventRecord> {
+    input: {
+      code: string;
+      name: string;
+      venue: string;
+      category: EventCategory;
+      startsAt: Date;
+      pricePaise: bigint;
+      description: string;
+    },
+  ): Promise<EventRecord | null> {
     const r = await client.query<EventRow>(
       `UPDATE events SET code=$2,name=$3,venue=$4,category=$5,starts_at=$6,price_paise=$7,description=$8,updated_at=clock_timestamp()
-       WHERE id=$1 RETURNING ${COLUMNS}`,
-      [id, input.code, input.name, input.venue, input.category, input.startsAt, input.pricePaise.toString(), input.description],
+       WHERE id=$1 AND least(starts_at, $6::timestamptz) > clock_timestamp() RETURNING ${COLUMNS}`,
+      [
+        id,
+        input.code,
+        input.name,
+        input.venue,
+        input.category,
+        input.startsAt,
+        input.pricePaise.toString(),
+        input.description,
+      ],
     );
-    return mapEventRow(r.rows[0]!);
+    return r.rows[0] ? mapEventRow(r.rows[0]) : null;
   }
 
-  async addSeats(client: PoolClient, id: string, seats: number): Promise<EventRecord> {
+  async addSeats(client: PoolClient, id: string, seats: number): Promise<EventRecord | null> {
     const r = await client.query<EventRow>(
       `UPDATE events SET capacity = capacity + $2, available_seats = available_seats + $2, updated_at = clock_timestamp()
-       WHERE id = $1 RETURNING ${COLUMNS}`,
+       WHERE id = $1 AND starts_at > clock_timestamp() RETURNING ${COLUMNS}`,
       [id, seats],
     );
-    return mapEventRow(r.rows[0]!);
+    return r.rows[0] ? mapEventRow(r.rows[0]) : null;
   }
 
   /** Guarded decrement: only rows still future with enough seats move.
@@ -178,10 +224,16 @@ export class EventsRepository {
   }
 
   async incrementSeats(client: PoolClient, id: string, tickets: number): Promise<void> {
-    await client.query("UPDATE events SET available_seats = available_seats + $2, updated_at = clock_timestamp() WHERE id = $1", [id, tickets]);
+    await client.query(
+      "UPDATE events SET available_seats = available_seats + $2, updated_at = clock_timestamp() WHERE id = $1",
+      [id, tickets],
+    );
   }
 
   async softDelete(client: PoolClient, id: string): Promise<void> {
-    await client.query("UPDATE events SET deleted_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = $1", [id]);
+    await client.query(
+      "UPDATE events SET deleted_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = $1",
+      [id],
+    );
   }
 }

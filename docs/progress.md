@@ -63,10 +63,11 @@ Started: 2026-12-11. Deadline: 2026-12-13 22:00 IST (per plan).
 - [x] Phase 8: README, ADRs (001–007), architecture docs, interview notes,
       test report. Final audit: clean-clone install/build/tests verified;
       secret scan clean (DB password absent from git history, .env never
-      tracked); git bundle created and verified. OPEN (human): export the
-      two AI sessions into prompts/ (CLI cannot see the desktop session —
-      see prompts/README.md); review code before interview; decide
-      public-repo submission vs bundle upload.
+      tracked); git bundle created and verified. The supplied OpenCode
+      export, ChatGPT share link, and Codex conversation record are now
+      referenced in prompts/README.md. The Codex record must be refreshed
+      after the current submission work to include its final steps. Review
+      code before interview; decide public-repo submission vs bundle upload.
 
 ## Test results / commits / blockers
 Recorded per phase in docs/testing/tdd-log.md.

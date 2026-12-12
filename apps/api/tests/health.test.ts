@@ -26,11 +26,48 @@ describe("health endpoints", () => {
     expect(res.body.status).toBe("ready");
   });
 
+  it("keeps liveness separate from readiness during a database outage", async () => {
+    const disconnectedPool = makePool();
+    const app = makeApp(disconnectedPool);
+    await disconnectedPool.end();
+
+    const unavailable = await request(app).get("/health/ready");
+    expect(unavailable.status).toBe(503);
+    expect(unavailable.body).toEqual({ status: "not-ready" });
+    const live = await request(app).get("/health/live");
+    expect(live.status).toBe(200);
+    expect(live.body).toEqual({ status: "ok" });
+  });
+
   it("unknown routes return the error envelope with a requestId", async () => {
     const res = await request(makeApp(pool)).get("/nope");
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe("NOT_FOUND");
     expect(res.body.error.requestId).toBeTruthy();
     expect(res.headers["x-request-id"]).toBe(res.body.error.requestId);
+  });
+
+  it("correlates a malformed JSON request with the caller's request ID", async () => {
+    const response = await request(makeApp(pool))
+      .post("/api/auth/register")
+      .set("x-request-id", "checkout-request-42")
+      .set("content-type", "application/json")
+      .send('{"email":');
+    expect(response.status).toBe(400);
+    expect(response.headers["x-request-id"]).toBe("checkout-request-42");
+    expect(response.body).toEqual({
+      error: {
+        code: "VALIDATION_ERROR",
+        message: "Malformed JSON body",
+        requestId: "checkout-request-42",
+      },
+    });
+  });
+
+  it("replaces invalid correlation IDs before exposing them in a response", async () => {
+    const response = await request(makeApp(pool)).get("/nope").set("x-request-id", "unstructured request");
+    expect(response.status).toBe(404);
+    expect(response.headers["x-request-id"]).toMatch(/^[a-f0-9-]{36}$/);
+    expect(response.body.error.requestId).toBe(response.headers["x-request-id"]);
   });
 });

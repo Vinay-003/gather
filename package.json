@@ -4,11 +4,23 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.15.0",
-  "engines": { "node": ">=22" },
-  "pnpm": { "onlyBuiltDependencies": ["argon2", "esbuild"] },
+  "engines": {
+    "node": ">=22"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "argon2",
+      "esbuild"
+    ]
+  },
   "scripts": {
     "typecheck": "corepack pnpm --filter @gather/contracts build && corepack pnpm -r run typecheck",
     "test": "corepack pnpm -r run test",
-    "build": "corepack pnpm -r run build"
+    "build": "corepack pnpm -r run build",
+    "lint": "biome lint .",
+    "format:check": "biome format ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10"
   }
 }

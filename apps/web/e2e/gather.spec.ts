@@ -1,14 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const shotsDir = join(here, "../../../docs/screenshots");
+import AxeBuilder from "@axe-core/playwright";
+import { isoToLocalInput } from "../src/lib/format.js";
+import { findAdminRow } from "./admin-table.js";
 
 async function shot(page: Page, name: string) {
-  mkdirSync(shotsDir, { recursive: true });
-  await page.screenshot({ path: join(shotsDir, name), fullPage: false });
+  await page.screenshot({ path: test.info().outputPath(name), fullPage: false });
 }
 
 const stamp = Date.now();
@@ -25,13 +21,7 @@ async function register(page: Page, email = customer.email) {
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(customer.password);
   await page.getByRole("button", { name: "Create account" }).click();
-  try {
-    await expect(page).toHaveURL(/\/events/, { timeout: 8_000 });
-  } catch {
-    // Transient backend latency: values are retained, resubmit once.
-    await page.getByRole("button", { name: "Create account" }).click();
-    await expect(page).toHaveURL(/\/events/);
-  }
+  await expect(page).toHaveURL(/\/events/);
 }
 
 async function login(page: Page, email: string, password: string) {
@@ -39,12 +29,7 @@ async function login(page: Page, email: string, password: string) {
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  try {
-    await expect(page).toHaveURL(/\/events/, { timeout: 8_000 });
-  } catch {
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/events/);
-  }
+  await expect(page).toHaveURL(/\/events/);
 }
 
 test("customer journey: register, discover, book, history, cancel", async ({ page }) => {
@@ -84,22 +69,28 @@ test("admin journey: sign in, create event via form, add seats", async ({ page }
   await shot(page, "admin-list-1440.png");
 
   await page.getByRole("link", { name: "New event" }).click();
+  await shot(page, "event-create.png");
+  expect(
+    (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations,
+  ).toHaveLength(0);
   const code = `E2E-${stamp}`;
   await page.getByLabel("Event code").fill(code);
   await page.getByLabel("Category").selectOption("SPORTS");
   await page.getByLabel("Event name").fill("E2E Test Match");
   await page.getByLabel("Venue").fill("E2E Arena");
-  const future = new Date(Date.now() + 2 * 86_400_000);
-  const local = future.toISOString().slice(0, 16);
+  // Use an early upcoming fixture so unrelated pagination fixtures cannot
+  // push the new event off the first page of the admin list.
+  const future = new Date(Date.now() + 30 * 60_000);
+  const local = isoToLocalInput(future.toISOString());
   await page.getByLabel(/starts at/i).fill(local);
   await page.getByLabel(/ticket price/i).fill("250.00");
   await page.getByLabel("Available seats").fill("10");
   await page.getByRole("button", { name: "Create event" }).click();
   await expect(page).toHaveURL(/\/admin\/events$/);
-  await expect(page.getByText(code).first()).toBeVisible();
+  const row = await findAdminRow(page, code);
+  await expect(row).toBeVisible();
   await shot(page, "admin-created-1440.png");
 
-  const row = page.locator("tr", { hasText: code });
   await row.getByRole("button", { name: "Add seats" }).click();
   await page.getByLabel("Seats to add").fill("5");
   await page.getByRole("button", { name: "Add seats" }).last().click();
@@ -111,7 +102,9 @@ test("mobile viewport: discovery and booking dialog fit without horizontal scrol
   await register(page, `e2e-mobile-${stamp}@gather.test`);
   await expect(page.getByRole("heading", { name: /discover experiences/i })).toBeVisible();
   await shot(page, "discovery-390.png");
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
   expect(overflow).toBeLessThanOrEqual(0);
   await page.getByRole("button", { name: "Book tickets" }).first().click();
   await expect(page.getByRole("dialog")).toBeVisible();

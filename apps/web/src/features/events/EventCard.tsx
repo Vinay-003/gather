@@ -29,7 +29,9 @@ export function EventCard({ event, onBook }: { event: EventDto; onBook: (event: 
         <CategoryArt category={event.category} className="aspect-[16/9] w-full" />
       </Link>
       <div className="flex flex-1 flex-col p-4">
-        <p className="text-xs font-bold uppercase tracking-wide text-pine">{CATEGORY_LABELS[event.category]}</p>
+        <p className="text-xs font-bold uppercase tracking-wide text-pine">
+          {CATEGORY_LABELS[event.category]}
+        </p>
         <h3 className="mt-1 text-lg font-bold leading-snug text-ink">
           <Link to={`/events/${event.id}`} className="hover:text-pine">
             {event.name}

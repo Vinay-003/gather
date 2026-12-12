@@ -50,7 +50,12 @@ export class BookingsService {
    * idempotency replay, DB-clock cutoff, and stock; guarded decrement;
    * insert with price snapshot from the locked row. Commit before reply.
    */
-  async book(userId: string, eventId: string, tickets: number, idempotencyKey: string | null): Promise<BookOutcome> {
+  async book(
+    userId: string,
+    eventId: string,
+    tickets: number,
+    idempotencyKey: string | null,
+  ): Promise<BookOutcome> {
     const pool = this.repo.getPool();
     try {
       return await withTransaction(pool, async (client) => {
@@ -62,7 +67,10 @@ export class BookingsService {
             if (existing.eventId === eventId && existing.tickets === tickets) {
               return { booking: await this.dtoOrThrow(client, existing.id), replay: true };
             }
-            throw AppError.conflict("IDEMPOTENCY_CONFLICT", "Idempotency key was already used for a different booking");
+            throw AppError.conflict(
+              "IDEMPOTENCY_CONFLICT",
+              "Idempotency key was already used for a different booking",
+            );
           }
         }
 
@@ -81,7 +89,8 @@ export class BookingsService {
 
         const decremented = await this.eventsRepo.decrementIfAvailable(client, eventId, tickets);
         if (!decremented) {
-          throw AppError.conflict("INSUFFICIENT_SEATS", "Not enough seats available");
+          // The event lock keeps inventory and deletion unchanged since validation.
+          throw AppError.conflict("EVENT_ALREADY_STARTED", "This event has already started");
         }
 
         const booking = await this.repo.insert(client, {
@@ -103,7 +112,10 @@ export class BookingsService {
           const row = await this.repo.findDtoById(pool, existing.id);
           if (row) return { booking: toBookingDto(row), replay: true };
         }
-        throw AppError.conflict("IDEMPOTENCY_CONFLICT", "Idempotency key was already used for a different booking");
+        throw AppError.conflict(
+          "IDEMPOTENCY_CONFLICT",
+          "Idempotency key was already used for a different booking",
+        );
       }
       if (isLockTimeout(err)) throw AppError.unavailable();
       throw err;
@@ -131,6 +143,9 @@ export class BookingsService {
           throw AppError.conflict("EVENT_ALREADY_STARTED", "This event has already started");
         }
         const cancelledAt = await this.repo.markCancelled(client, bookingId);
+        if (!cancelledAt) {
+          throw AppError.conflict("EVENT_ALREADY_STARTED", "This event has already started");
+        }
         await this.eventsRepo.incrementSeats(client, booking.eventId, booking.tickets);
         this.logger.info({ bookingId, eventId: booking.eventId }, "booking cancelled");
         return dtoFrom(event, { ...booking, status: "CANCELLED" }, cancelledAt);

@@ -7,7 +7,13 @@ import type { EventCategory } from "@gather/contracts";
  */
 export function CategoryArt({ category, className }: { category: EventCategory; className?: string }) {
   return (
-    <svg viewBox="0 0 400 225" className={className} role="img" aria-label={`${category} artwork`} preserveAspectRatio="xMidYMid slice">
+    <svg
+      viewBox="0 0 400 225"
+      className={className}
+      role="img"
+      aria-label={`${category} artwork`}
+      preserveAspectRatio="xMidYMid slice"
+    >
       {category === "CONCERT" && <ConcertArt />}
       {category === "CONFERENCE" && <ConferenceArt />}
       {category === "SPORTS" && <SportsArt />}
@@ -85,7 +91,16 @@ function OtherArt() {
     <g>
       <rect width="400" height="225" fill="#D8E86A" />
       <g transform="rotate(-6 200 112)">
-        <rect x="60" y="62" width="280" height="100" rx="10" fill="#FFFFFF" stroke="#182421" strokeWidth="4" />
+        <rect
+          x="60"
+          y="62"
+          width="280"
+          height="100"
+          rx="10"
+          fill="#FFFFFF"
+          stroke="#182421"
+          strokeWidth="4"
+        />
         <line x1="255" y1="62" x2="255" y2="162" stroke="#182421" strokeWidth="3" strokeDasharray="8 7" />
         <rect x="85" y="88" width="120" height="12" fill="#17483B" />
         <rect x="85" y="112" width="85" height="12" fill="#182421" opacity="0.45" />

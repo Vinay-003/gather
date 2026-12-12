@@ -30,7 +30,12 @@ vi.mock("../../lib/api.js", () => ({
   onUnauthorized: vi.fn(),
 }));
 
-const customer = { id: "11111111-1111-1111-1111-111111111111", email: "a@example.com", displayName: "Asha", role: "CUSTOMER" as const };
+const customer = {
+  id: "11111111-1111-1111-1111-111111111111",
+  email: "a@example.com",
+  displayName: "Asha",
+  role: "CUSTOMER" as const,
+};
 const admin = { ...customer, role: "ADMIN" as const };
 
 describe("login form", () => {

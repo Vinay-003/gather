@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
@@ -33,25 +33,42 @@ export function DiscoverPage() {
   const pageSize = 12;
 
   const [searchText, setSearchText] = useState(q);
-  useEffect(() => setSearchText(q), [q]);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestSetParams = useRef(setParams);
   useEffect(() => {
-    if (searchText === q) return;
-    const t = setTimeout(() => update({ q: searchText, page: "1" }), 300);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchText]);
+    latestSetParams.current = setParams;
+  }, [setParams]);
+  useEffect(() => {
+    if (searchTimer.current === null) setSearchText(q);
+  }, [q]);
+  useEffect(
+    () => () => {
+      if (searchTimer.current !== null) clearTimeout(searchTimer.current);
+    },
+    [],
+  );
 
   const update = (patch: Record<string, string>) => {
-    const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === "" || v === "1" && k === "page") {
-        if (k === "page" && v === "1") next.delete(k);
-        else next.delete(k);
-      } else {
-        next.set(k, v);
-      }
-    }
-    setParams(next, { replace: true });
+    latestSetParams.current(
+      (current) => {
+        const next = new URLSearchParams(current);
+        for (const [key, value] of Object.entries(patch)) {
+          if (!value || (key === "page" && value === "1")) next.delete(key);
+          else next.set(key, value);
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const changeSearch = (value: string) => {
+    setSearchText(value);
+    if (searchTimer.current !== null) clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => {
+      searchTimer.current = null;
+      update({ q: value, page: "1" });
+    }, 300);
   };
 
   const queryParams = useMemo(
@@ -78,6 +95,8 @@ export function DiscoverPage() {
   const totalPages = data ? Math.max(1, Math.ceil(data.total / pageSize)) : 1;
 
   const clearAll = () => {
+    if (searchTimer.current !== null) clearTimeout(searchTimer.current);
+    searchTimer.current = null;
     setSearchText("");
     setParams({}, { replace: true });
   };
@@ -85,17 +104,25 @@ export function DiscoverPage() {
   return (
     <main className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6">
       <section className="max-w-2xl">
-        <h1 className="font-serif text-4xl leading-tight text-ink sm:text-5xl">Discover experiences worth showing up for</h1>
+        <h1 className="font-serif text-4xl leading-tight text-ink sm:text-5xl">
+          Discover experiences worth showing up for
+        </h1>
         <p className="mt-3 text-base text-muted">
-          Concerts, conferences, matches and plays — upcoming events with honest seat counts, booked in seconds.
+          Concerts, conferences, matches and plays — upcoming events with honest seat counts, booked in
+          seconds.
         </p>
         <div className="relative mt-6">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted" aria-hidden />
-          <label htmlFor="event-search" className="sr-only">Search events by name or venue</label>
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted"
+            aria-hidden
+          />
+          <label htmlFor="event-search" className="sr-only">
+            Search events by name or venue
+          </label>
           <Input
             id="event-search"
             value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
+            onChange={(e) => changeSearch(e.target.value)}
             placeholder="Search by event name or venue"
             className="pl-11"
           />
@@ -112,7 +139,9 @@ export function DiscoverPage() {
               aria-pressed={active}
               onClick={() => update({ category: tab.value ?? "", page: "1" })}
               className={`min-h-11 rounded-full px-4 text-sm font-semibold ${
-                active ? "bg-accent text-accent-ink" : "border border-line bg-surface text-ink hover:border-pine"
+                active
+                  ? "bg-accent text-accent-ink"
+                  : "border border-line bg-surface text-ink hover:border-pine"
               }`}
             >
               {tab.label}
@@ -127,24 +156,66 @@ export function DiscoverPage() {
         aria-label="More filters"
       >
         <div>
-          <label htmlFor="filter-venue" className="text-sm font-semibold">Venue</label>
-          <Input id="filter-venue" className="mt-1" value={venue} placeholder="Any venue" onChange={(e) => update({ venue: e.target.value, page: "1" })} />
+          <label htmlFor="filter-venue" className="text-sm font-semibold">
+            Venue
+          </label>
+          <Input
+            id="filter-venue"
+            className="mt-1"
+            value={venue}
+            placeholder="Any venue"
+            onChange={(e) => update({ venue: e.target.value, page: "1" })}
+          />
         </div>
         <div>
-          <label htmlFor="filter-from" className="text-sm font-semibold">From</label>
-          <Input id="filter-from" type="date" className="mt-1" value={from} onChange={(e) => update({ from: e.target.value, page: "1" })} />
+          <label htmlFor="filter-from" className="text-sm font-semibold">
+            From
+          </label>
+          <Input
+            id="filter-from"
+            type="date"
+            className="mt-1"
+            value={from}
+            onChange={(e) => update({ from: e.target.value, page: "1" })}
+          />
         </div>
         <div>
-          <label htmlFor="filter-to" className="text-sm font-semibold">To</label>
-          <Input id="filter-to" type="date" className="mt-1" value={to} onChange={(e) => update({ to: e.target.value, page: "1" })} />
+          <label htmlFor="filter-to" className="text-sm font-semibold">
+            To
+          </label>
+          <Input
+            id="filter-to"
+            type="date"
+            className="mt-1"
+            value={to}
+            onChange={(e) => update({ to: e.target.value, page: "1" })}
+          />
         </div>
         <div>
-          <label htmlFor="filter-min" className="text-sm font-semibold">Min price (₹)</label>
-          <Input id="filter-min" inputMode="decimal" className="mt-1" value={minPrice} placeholder="0" onChange={(e) => update({ minPrice: e.target.value, page: "1" })} />
+          <label htmlFor="filter-min" className="text-sm font-semibold">
+            Min price (₹)
+          </label>
+          <Input
+            id="filter-min"
+            inputMode="decimal"
+            className="mt-1"
+            value={minPrice}
+            placeholder="0"
+            onChange={(e) => update({ minPrice: e.target.value, page: "1" })}
+          />
         </div>
         <div>
-          <label htmlFor="filter-max" className="text-sm font-semibold">Max price (₹)</label>
-          <Input id="filter-max" inputMode="decimal" className="mt-1" value={maxPrice} placeholder="Any" onChange={(e) => update({ maxPrice: e.target.value, page: "1" })} />
+          <label htmlFor="filter-max" className="text-sm font-semibold">
+            Max price (₹)
+          </label>
+          <Input
+            id="filter-max"
+            inputMode="decimal"
+            className="mt-1"
+            value={maxPrice}
+            placeholder="Any"
+            onChange={(e) => update({ maxPrice: e.target.value, page: "1" })}
+          />
         </div>
         <div className="col-span-2 flex items-end justify-between gap-3 lg:col-span-5">
           <p className="text-sm text-muted" aria-live="polite">
@@ -162,17 +233,24 @@ export function DiscoverPage() {
       <section aria-label="Events" className="mt-6">
         {isLoading ? (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {Array.from({ length: 6 }).map((_, i) => <SkeletonCard key={i} />)}
+            {Array.from({ length: 6 }).map((_, i) => (
+              <SkeletonCard key={i} />
+            ))}
           </div>
         ) : error ? (
-          <ErrorState message={error instanceof Error ? error.message : "Could not load events."} onRetry={() => void refetch()} />
+          <ErrorState
+            message={error instanceof Error ? error.message : "Could not load events."}
+            onRetry={() => void refetch()}
+          />
         ) : data && data.items.length === 0 ? (
           <div className="rounded-xl border border-line bg-surface p-10 text-center">
             {hasFilters ? (
               <>
                 <p className="text-lg font-bold text-ink">No events match those filters</p>
                 <p className="mt-1 text-sm text-muted">Try a wider date range or clear the filters.</p>
-                <Button className="mt-4" onClick={clearAll}>Clear all filters</Button>
+                <Button className="mt-4" onClick={clearAll}>
+                  Clear all filters
+                </Button>
               </>
             ) : (
               <>
@@ -190,11 +268,21 @@ export function DiscoverPage() {
             </div>
             {data && data.total > pageSize ? (
               <nav aria-label="Pagination" className="mt-8 flex items-center justify-center gap-3">
-                <Button variant="outline" disabled={page <= 1} onClick={() => update({ page: String(page - 1) })}>
+                <Button
+                  variant="outline"
+                  disabled={page <= 1}
+                  onClick={() => update({ page: String(page - 1) })}
+                >
                   Previous
                 </Button>
-                <span className="text-sm text-muted">Page {page} of {totalPages}</span>
-                <Button variant="outline" disabled={page >= totalPages} onClick={() => update({ page: String(page + 1) })}>
+                <span className="text-sm text-muted">
+                  Page {page} of {totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  disabled={page >= totalPages}
+                  onClick={() => update({ page: String(page + 1) })}
+                >
                   Next
                 </Button>
               </nav>
@@ -205,7 +293,11 @@ export function DiscoverPage() {
 
       <p className="sr-only">{CATEGORY_LABELS.CONCERT}</p>
 
-      <BookingDialog event={bookingEvent} open={bookingEvent !== null} onClose={() => setBookingEvent(null)} />
+      <BookingDialog
+        event={data?.items.find(({ id }) => id === bookingEvent?.id) ?? bookingEvent}
+        open={bookingEvent !== null}
+        onClose={() => setBookingEvent(null)}
+      />
     </main>
   );
 }
