@@ -30,7 +30,7 @@ export function MyBookingsPage() {
   const canCancel = (b: BookingDto) => b.status === "CONFIRMED" && new Date(b.event.startsAt).getTime() > now;
 
   return (
-    <main className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6">
+    <main className="page-shell py-8">
       <h1 className="font-serif text-3xl text-ink sm:text-4xl">My bookings</h1>
       <p className="mt-2 text-muted">
         Your confirmed reservations and history. Cancel any time before the event starts.
@@ -49,7 +49,7 @@ export function MyBookingsPage() {
             onRetry={() => void refetch()}
           />
         ) : !data || data.items.length === 0 ? (
-          <div className="rounded-xl border border-line bg-surface p-10 text-center">
+          <div className="rounded-xl border border-line bg-surface p-6 text-center sm:p-10">
             <p className="text-lg font-bold text-ink">No bookings yet</p>
             <p className="mt-1 text-sm text-muted">Find an event worth showing up for.</p>
             <Link
@@ -65,11 +65,13 @@ export function MyBookingsPage() {
               {data.items.map((booking) => (
                 <li key={booking.id} className="rounded-xl border border-line bg-surface p-4 sm:p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
+                    <div className="min-w-0 flex-1 basis-52 wrap-anywhere">
                       <h2 className="text-lg font-bold text-ink">{booking.event.name}</h2>
-                      <p className="mt-0.5 flex items-center gap-1.5 text-sm text-muted">
-                        <CalendarDays className="h-4 w-4" aria-hidden />{" "}
-                        {formatDateTimeIST(booking.event.startsAt)} · {booking.event.venue}
+                      <p className="mt-0.5 flex items-start gap-1.5 text-sm text-muted">
+                        <CalendarDays className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                        <span>
+                          {formatDateTimeIST(booking.event.startsAt)} · {booking.event.venue}
+                        </span>
                       </p>
                       <p className="mt-1 text-sm text-muted">
                         Booked {formatDateTimeIST(booking.bookedAt)} · {booking.tickets}{" "}
@@ -99,7 +101,7 @@ export function MyBookingsPage() {
               ))}
             </ul>
             {data.total > pageSize ? (
-              <nav aria-label="Pagination" className="mt-6 flex items-center justify-center gap-3">
+              <nav aria-label="Pagination" className="mt-6 flex flex-wrap items-center justify-center gap-3">
                 <Button variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
                   Previous
                 </Button>
@@ -141,10 +143,10 @@ export function MyBookingsPage() {
                   : "Cancellation failed."}
               </p>
             ) : null}
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
-                className="flex-1"
+                className="flex-1 basis-32"
                 disabled={cancelMutation.isPending}
                 onClick={() => setCancelling(null)}
               >
@@ -152,7 +154,7 @@ export function MyBookingsPage() {
               </Button>
               <Button
                 variant="danger"
-                className="flex-1"
+                className="flex-1 basis-32"
                 disabled={cancelMutation.isPending}
                 onClick={() => cancelMutation.mutate(cancelling.id)}
               >

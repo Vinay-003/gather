@@ -25,7 +25,7 @@ export function EventDetailPage() {
 
   if (isLoading) {
     return (
-      <main className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6" aria-busy="true">
+      <main className="page-shell py-8" aria-busy="true">
         <div className="h-8 w-40 animate-pulse rounded bg-line/70" />
         <div className="mt-6 aspect-[16/9] animate-pulse rounded-xl bg-line/70" />
       </main>
@@ -33,7 +33,7 @@ export function EventDetailPage() {
   }
   if (error || !event) {
     return (
-      <main className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6">
+      <main className="page-shell py-8">
         <ErrorState
           message={error instanceof Error ? error.message : "Event not found."}
           onRetry={() => void refetch()}
@@ -46,15 +46,15 @@ export function EventDetailPage() {
   const started = hasStarted(event);
 
   return (
-    <main className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6">
+    <main className="page-shell py-8">
       <Link
         to="/events"
         className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-pine hover:underline"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden /> All events
       </Link>
-      <div className="mt-4 grid gap-8 lg:grid-cols-[1.6fr_1fr]">
-        <div>
+      <div className="mt-4 grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <div className="min-w-0 wrap-anywhere">
           <div className="overflow-hidden rounded-xl border border-line">
             <CategoryArt category={event.category} className="aspect-[16/9] w-full" />
           </div>
@@ -67,7 +67,7 @@ export function EventDetailPage() {
               <CalendarDays className="h-5 w-5" aria-hidden /> {formatDateTimeIST(event.startsAt)}
             </p>
             <p className="flex items-center gap-2">
-              <MapPin className="h-5 w-5" aria-hidden /> {event.venue}
+              <MapPin className="h-5 w-5 shrink-0" aria-hidden /> <span>{event.venue}</span>
             </p>
           </div>
           {event.description ? (

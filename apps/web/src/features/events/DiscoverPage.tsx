@@ -105,7 +105,7 @@ export function DiscoverPage() {
   };
 
   return (
-    <main className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6">
+    <main className="page-shell py-8">
       <section className="max-w-2xl">
         <h1 className="font-serif text-4xl leading-tight text-ink sm:text-5xl">
           Discover experiences worth showing up for
@@ -154,7 +154,7 @@ export function DiscoverPage() {
       </div>
 
       <form
-        className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-line bg-surface p-4 lg:grid-cols-5"
+        className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-line bg-surface p-3 min-[400px]:grid-cols-2 sm:p-4 lg:grid-cols-5"
         onSubmit={(e) => e.preventDefault()}
         aria-label="More filters"
       >
@@ -220,7 +220,7 @@ export function DiscoverPage() {
             onChange={(e) => update({ maxPrice: e.target.value, page: "1" })}
           />
         </div>
-        <div className="col-span-2 flex items-end justify-between gap-3 lg:col-span-5">
+        <div className="col-span-full flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-muted" aria-live="polite">
             {data ? `${data.total} upcoming ${data.total === 1 ? "event" : "events"}` : ""}
             {isFetching && !isLoading ? " · refreshing…" : ""}
@@ -270,7 +270,7 @@ export function DiscoverPage() {
               ))}
             </div>
             {data && data.total > pageSize ? (
-              <nav aria-label="Pagination" className="mt-8 flex items-center justify-center gap-3">
+              <nav aria-label="Pagination" className="mt-8 flex flex-wrap items-center justify-center gap-3">
                 <Button
                   variant="outline"
                   disabled={page <= 1}
