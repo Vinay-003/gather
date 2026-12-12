@@ -19,6 +19,7 @@ describe("OpenAPI contract", () => {
         "/api/events",
         "/api/events/search",
         "/api/events/{id}",
+        "/api/events/{id}/sale",
         "/api/admin/events",
         "/api/events/{id}/book",
         "/api/events/{id}/add-seats",
