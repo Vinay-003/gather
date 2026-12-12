@@ -159,11 +159,14 @@ class GatewayError extends Error {
   }
 }
 
+function isLoopback(url: URL): boolean {
+  return /^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(url.hostname);
+}
+
 function parseConfiguredOrigin(raw: string, local: boolean): URL {
   const url = new URL(raw);
-  const loopback = /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname);
   if (
-    (url.protocol !== "https:" && !(local && loopback && url.protocol === "http:")) ||
+    (url.protocol !== "https:" && !(local && isLoopback(url) && url.protocol === "http:")) ||
     url.username ||
     url.password ||
     url.pathname !== "/" ||
@@ -419,7 +422,13 @@ async function waitingRoomResponse(
     if (result === "invalid") {
       throw new GatewayError(400, "TURNSTILE_VERIFICATION_FAILED", "Challenge verification failed");
     }
-  } else if (!local || settings.TURNSTILE_ENABLED !== "false") {
+  } else if (
+    !local ||
+    settings.TURNSTILE_ENABLED !== "false" ||
+    !isLoopback(new URL(request.url)) ||
+    !isLoopback(destination) ||
+    !isLoopback(new URL(settings.FRONTEND_ORIGIN))
+  ) {
     throw waitingRoomUnavailable();
   }
 
