@@ -32,6 +32,17 @@ function setup(eventId = crypto.randomUUID(), saleGeneration = crypto.randomUUID
 }
 
 describe("SQLite waiting room", () => {
+  it("recommends slower polling for entries farther from admission", async () => {
+    const { stub, input, sale } = setup();
+    const results = [];
+    for (let i = 0; i < 11; i++) results.push(await stub.join(input(), sale));
+    const near = results[0];
+    const far = results[10];
+    if (!near || near.kind !== "entry" || !far || far.kind !== "entry") throw new Error("missing join");
+    expect(near.entry.pollAfterMs).toBe(15_000);
+    expect(far.entry.pollAfterMs).toBe(30_000);
+  });
+
   it("durably accepts concurrent distinct users with a unique gapless FIFO sequence", async () => {
     const { stub, input, sale } = setup();
     const first = input();
