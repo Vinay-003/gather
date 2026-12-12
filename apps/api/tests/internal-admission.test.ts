@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { connect } from "node:net";
 import { beforeEach, afterAll, expect, it } from "vitest";
 import request from "supertest";
 import { signInternalRequest } from "@gather/contracts";
@@ -135,4 +136,36 @@ it("rejects oversized or compressed bodies without reporting an internal server 
         .send("x")
     ).status,
   ).toBe(415);
+});
+
+it("closes a stalled internal upload after the body deadline", async () => {
+  const timed = createApp({ pool, config, internalBodyTimeoutMs: 100 });
+  const server = timed.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("missing listener");
+    const reply = await new Promise<string>((resolve, reject) => {
+      const socket = connect(address.port, "127.0.0.1", () => {
+        socket.write(
+          `POST ${path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{`,
+        );
+      });
+      let data = "";
+      socket.setTimeout(2000, () => {
+        socket.destroy();
+        reject(new Error("deadline not enforced"));
+      });
+      socket.on("data", (chunk) => {
+        data += chunk.toString();
+      });
+      socket.on("end", () => resolve(data));
+      socket.on("error", reject);
+    });
+    expect(reply).toMatch(/^HTTP\/1\.1 408/);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
 });
