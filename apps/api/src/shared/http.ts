@@ -25,6 +25,15 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, _next
     );
   } else if (err instanceof SyntaxError && "body" in err) {
     appError = AppError.validation("Malformed JSON body");
+  } else if (typeof err === "object" && err !== null && "type" in err && err.type === "entity.too.large") {
+    appError = new AppError(413, "PAYLOAD_TOO_LARGE", "Request body is too large");
+  } else if (
+    typeof err === "object" &&
+    err !== null &&
+    "type" in err &&
+    err.type === "encoding.unsupported"
+  ) {
+    appError = new AppError(415, "UNSUPPORTED_ENCODING", "Request encoding is not supported");
   } else if (isTransientDbError(err)) {
     appError = AppError.unavailable("Database is busy, please retry");
     req.log?.warn({ err, requestId }, "transient database error mapped to 503");

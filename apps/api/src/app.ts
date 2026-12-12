@@ -53,9 +53,13 @@ export function createApp(deps: AppDeps): Express {
   });
   app.post(
     "/internal/booking-requests/admit",
+    (_req, _res, next) => {
+      if (!config.highDemandBookingEnabled || !config.internalAdmissionKeys.length)
+        return next(AppError.notFound());
+      next();
+    },
     express.raw({ type: "application/json", limit: "32kb", inflate: false }),
     asyncHandler(async (req, res) => {
-      if (!config.highDemandBookingEnabled || !config.internalAdmissionKeys.length) throw AppError.notFound();
       if (
         !req.is("application/json") ||
         !Buffer.isBuffer(req.body) ||
