@@ -21,11 +21,18 @@ it("rolls back an incomplete migration and records it only after a successful re
     expect((await pool.query("SELECT to_regtype('user_role') AS role")).rows).toEqual([{ role: null }]);
 
     await pool.query("DROP TABLE users");
-    expect(await runMigrations(pool)).toEqual(["0001_init.sql", "0002_high_demand.sql"]);
+    expect(await runMigrations(pool)).toEqual([
+      "0001_init.sql",
+      "0002_high_demand.sql",
+      "0003_admission_cursor.sql",
+      "0004_internal_request_nonces.sql",
+    ]);
     expect(await runMigrations(pool)).toEqual([]);
     expect((await pool.query("SELECT version FROM schema_migrations ORDER BY version")).rows).toEqual([
       { version: "0001_init.sql" },
       { version: "0002_high_demand.sql" },
+      { version: "0003_admission_cursor.sql" },
+      { version: "0004_internal_request_nonces.sql" },
     ]);
   } finally {
     try {
@@ -72,7 +79,11 @@ it("adds high-demand tables to a populated baseline and preserves inventory and 
       [bookingId, userId, eventId, idempotencyKey],
     );
 
-    expect(await runMigrations(pool)).toEqual(["0002_high_demand.sql"]);
+    expect(await runMigrations(pool)).toEqual([
+      "0002_high_demand.sql",
+      "0003_admission_cursor.sql",
+      "0004_internal_request_nonces.sql",
+    ]);
     expect(await runMigrations(pool)).toEqual([]);
     expect((await pool.query("SELECT id, available_seats FROM events")).rows).toEqual([
       { id: eventId, available_seats: 1 },
