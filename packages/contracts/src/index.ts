@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export * from "./high-demand.js";
+
 export const USER_ROLES = ["CUSTOMER", "ADMIN"] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
