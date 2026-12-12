@@ -7,31 +7,61 @@ const pool = makePool(5);
 const eventId = randomUUID();
 const saleGeneration = randomUUID();
 const userId = randomUUID();
-beforeAll(async () => { await resetDb(pool); });
+beforeAll(async () => {
+  await resetDb(pool);
+});
 beforeEach(async () => {
   await resetDb(pool);
-  await pool.query("INSERT INTO users(id,email,display_name,password_hash) VALUES ($1,'admission@test.invalid','Test','hash')", [userId]);
-  await pool.query("INSERT INTO events(id,code,name,venue,category,starts_at,price_paise,capacity,available_seats) VALUES ($1,'ADMIT','Test','Hall','CONCERT',now()+interval '1 day',100,10,10)", [eventId]);
-  await pool.query("INSERT INTO event_sales(event_id,sale_generation,booking_mode,sale_status,sale_opens_at,sale_closes_at) VALUES ($1,$2,'QUEUED','SALE_OPEN',now()-interval '1 hour',now()+interval '1 hour')", [eventId,saleGeneration]);
+  await pool.query(
+    "INSERT INTO users(id,email,display_name,password_hash) VALUES ($1,'admission@test.invalid','Test','hash')",
+    [userId],
+  );
+  await pool.query(
+    "INSERT INTO events(id,code,name,venue,category,starts_at,price_paise,capacity,available_seats) VALUES ($1,'ADMIT','Test','Hall','CONCERT',now()+interval '1 day',100,10,10)",
+    [eventId],
+  );
+  await pool.query(
+    "INSERT INTO event_sales(event_id,sale_generation,booking_mode,sale_status,sale_opens_at,sale_closes_at) VALUES ($1,$2,'QUEUED','SALE_OPEN',now()-interval '1 hour',now()+interval '1 hour')",
+    [eventId, saleGeneration],
+  );
 });
-afterAll(async () => { await pool.end(); });
+afterAll(async () => {
+  await pool.end();
+});
 function input(sequenceNumber = 1) {
   const quantity = 2;
-  return { eventId, saleGeneration, userId, sequenceNumber, quantity, admissionId: randomUUID(), waitingEntryId: randomUUID(), payloadHash: createHash('sha256').update(JSON.stringify([eventId,saleGeneration,userId,quantity])).digest('hex') };
+  return {
+    eventId,
+    saleGeneration,
+    userId,
+    sequenceNumber,
+    quantity,
+    admissionId: randomUUID(),
+    waitingEntryId: randomUUID(),
+    payloadHash: createHash("sha256")
+      .update(JSON.stringify([eventId, saleGeneration, userId, quantity]))
+      .digest("hex"),
+  };
 }
 it("commits ordered requests, replays identical admissions, and rejects conflicts and gaps", async () => {
   const first = input();
-  await expect(admitBookingRequest(pool, {...input(2), userId: randomUUID()})).rejects.toMatchObject({ code: 'ADMISSION_OUT_OF_ORDER' });
+  await expect(admitBookingRequest(pool, { ...input(2), userId: randomUUID() })).rejects.toMatchObject({
+    code: "ADMISSION_OUT_OF_ORDER",
+  });
   const accepted = await admitBookingRequest(pool, first);
   expect(await admitBookingRequest(pool, first)).toEqual(accepted);
-  await expect(admitBookingRequest(pool, {...first, quantity: 3})).rejects.toMatchObject({ code: 'ADMISSION_CONFLICT' });
-  expect((await pool.query('SELECT sequence_number FROM booking_requests')).rows).toEqual([{sequence_number:'1'}]);
+  await expect(admitBookingRequest(pool, { ...first, quantity: 3 })).rejects.toMatchObject({
+    code: "ADMISSION_CONFLICT",
+  });
+  expect((await pool.query("SELECT sequence_number FROM booking_requests")).rows).toEqual([
+    { sequence_number: "1" },
+  ]);
 });
 it("serializes independent connections and recovers an identical admission after sale pauses", async () => {
   const first = input();
-  const [a,b] = await Promise.all([admitBookingRequest(pool, first), admitBookingRequest(pool, first)]);
+  const [a, b] = await Promise.all([admitBookingRequest(pool, first), admitBookingRequest(pool, first)]);
   expect(a).toEqual(b);
-  await pool.query("UPDATE event_sales SET sale_status='PAUSED' WHERE event_id=$1",[eventId]);
+  await pool.query("UPDATE event_sales SET sale_status='PAUSED' WHERE event_id=$1", [eventId]);
   expect(await admitBookingRequest(pool, first)).toEqual(a);
-  await expect(admitBookingRequest(pool, input(2))).rejects.toMatchObject({code:'SALE_NOT_OPEN'});
+  await expect(admitBookingRequest(pool, input(2))).rejects.toMatchObject({ code: "SALE_NOT_OPEN" });
 });
