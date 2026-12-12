@@ -57,16 +57,30 @@ function LoginForm() {
   return (
     <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
       {serverError ? (
-        <p role="alert" className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm font-medium text-danger">
+        <p
+          role="alert"
+          className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm font-medium text-danger"
+        >
           {serverError}
         </p>
       ) : null}
       <Field label="Email" htmlFor="login-email" error={errors.email?.message}>
-        <Input id="login-email" type="email" autoComplete="email" placeholder="you@example.com" {...register("email")} />
+        <Input
+          id="login-email"
+          type="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          {...register("email")}
+        />
       </Field>
       <Field label="Password" htmlFor="login-password" error={errors.password?.message}>
         <div className="relative">
-          <Input id="login-password" type={showPassword ? "text" : "password"} autoComplete="current-password" {...register("password")} />
+          <Input
+            id="login-password"
+            type={showPassword ? "text" : "password"}
+            autoComplete="current-password"
+            {...register("password")}
+          />
           <button
             type="button"
             aria-label={showPassword ? "Hide password" : "Show password"}
@@ -74,7 +88,11 @@ function LoginForm() {
             onClick={() => setShowPassword((v) => !v)}
             className="absolute right-1 top-1/2 min-h-11 min-w-11 -translate-y-1/2 rounded-lg p-2 text-muted hover:text-ink"
           >
-            {showPassword ? <EyeOff className="h-5 w-5" aria-hidden /> : <Eye className="h-5 w-5" aria-hidden />}
+            {showPassword ? (
+              <EyeOff className="h-5 w-5" aria-hidden />
+            ) : (
+              <Eye className="h-5 w-5" aria-hidden />
+            )}
           </button>
         </div>
       </Field>
@@ -85,7 +103,17 @@ function LoginForm() {
   );
 }
 
-export function AuthShell({ title, intro, children, footer }: { title: string; intro: string; children: React.ReactNode; footer?: React.ReactNode }) {
+export function AuthShell({
+  title,
+  intro,
+  children,
+  footer,
+}: {
+  title: string;
+  intro: string;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+}) {
   return (
     <main className="mx-auto grid max-w-[1200px] gap-8 px-4 py-10 sm:px-6 lg:grid-cols-2 lg:items-center">
       <div className="order-2 lg:order-1">
@@ -97,10 +125,18 @@ export function AuthShell({ title, intro, children, footer }: { title: string; i
         </div>
       </div>
       <div className="order-1 grid grid-cols-2 gap-3 lg:order-2" aria-hidden>
-        <div className="overflow-hidden rounded-xl border border-line"><CategoryArt category="CONCERT" className="h-full w-full" /></div>
-        <div className="overflow-hidden rounded-xl border border-line"><CategoryArt category="THEATRE" className="h-full w-full" /></div>
-        <div className="overflow-hidden rounded-xl border border-line"><CategoryArt category="SPORTS" className="h-full w-full" /></div>
-        <div className="overflow-hidden rounded-xl border border-line"><CategoryArt category="CONFERENCE" className="h-full w-full" /></div>
+        <div className="overflow-hidden rounded-xl border border-line">
+          <CategoryArt category="CONCERT" className="h-full w-full" />
+        </div>
+        <div className="overflow-hidden rounded-xl border border-line">
+          <CategoryArt category="THEATRE" className="h-full w-full" />
+        </div>
+        <div className="overflow-hidden rounded-xl border border-line">
+          <CategoryArt category="SPORTS" className="h-full w-full" />
+        </div>
+        <div className="overflow-hidden rounded-xl border border-line">
+          <CategoryArt category="CONFERENCE" className="h-full w-full" />
+        </div>
       </div>
     </main>
   );

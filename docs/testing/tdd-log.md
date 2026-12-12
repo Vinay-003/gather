@@ -1,5 +1,29 @@
 # TDD log
 
+## Independent audit RED and GREEN evidence
+
+| Scope | RED before the fix | GREEN evidence |
+|---|---|---|
+| Booking cutoff, cancellation cutoff and failed rollback | `8edee77` reproduced the wrong 409 code, an HTTP 200 cancellation after cutoff, and reuse of the same backend PID after failed rollback. | `e4d5113`. 22 booking and concurrency tests passed. |
+| Runtime database deadlines | `210ca3e` saw a statement timeout of 0 and HTTP 500 for a refused database connection. | `32928d5`. Both tests passed with a real statement deadline and healthy next query. |
+| Lost-response booking and stale last seat | `354b3e6`. Headed Chromium lost the retry state on reopen and showed stale seats after a real 201/409 race. | `adf8bf0`. Both headed checks passed. |
+| Seed integrity | `4cd3a1a` saw 3 available plus 0 confirmed against capacity 500. | `b0570de`. Empty seed, repeat seed and all inventory ledgers passed. |
+| Browser test database guard | `playwright test --list` accepted a database without the `_test` suffix. No mutation ran. | `fa82d80`. Playwright rejected the configuration and listed tests with the isolated URL. |
+| Admin event write cutoff | `113f4f2` reproduced successful create, edit and seat addition after the cutoff. | `ee4b251`. All 28 event and concurrency tests passed. |
+| Admin edit, date filter and focus restoration | `f187de9` observed HTTP 400 on a price-only edit, an incorrect date endpoint, and focus remaining away from the opener. The updated dependencies were installed during RED. | `936dfa1`. Focused headed tests and the format test passed. |
+| Pool saturation and backend termination | `c52b351` recorded 38 of 40 HTTP scenarios passing, with seven unexpected 500s and one dropped connection. | `c8fc13a`. All 40 passed. A deterministic database barrier also proved rollback of a losing key collision. |
+| Confirmation copy during an uncertain retry | `e63db83` recorded confirmation copy while the headed dialog displayed retry. | `69b79f7` confines confirmation copy to a verified booking. |
+| Search immediately after clearing filters | `ebfd2a8` records the populated-catalogue browser failure. The browser trace contained no request for the newly entered term. | `d9cd5ec`. All ten headed tests passed on the populated test database. |
+
+The focused commands used `vitest run` and `playwright test --headed`
+with the related test files or names. Formatter-only commit `ff8760b`
+establishes the CI format baseline.
+
+Historical replay from a separate clone also confirmed the documented
+health RED/GREEN pair. At `ede83be`, one test failed as `/health/live`
+returned 404, and one passed. At `d7aeb40`, all three health tests passed
+with real PostgreSQL.
+
 Actual commands and observed results, recorded as work happens.
 
 ## Phase 1 — health (RED → GREEN)

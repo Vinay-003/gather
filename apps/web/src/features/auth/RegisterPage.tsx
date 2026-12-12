@@ -27,7 +27,9 @@ export function RegisterPage() {
       auth?.signIn(result);
       navigate("/events", { replace: true });
     } catch (err) {
-      setServerError(err instanceof ApiError ? err.message : "Could not create your account. Please try again.");
+      setServerError(
+        err instanceof ApiError ? err.message : "Could not create your account. Please try again.",
+      );
     }
   };
 
@@ -46,7 +48,10 @@ export function RegisterPage() {
     >
       <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
         {serverError ? (
-          <p role="alert" className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm font-medium text-danger">
+          <p
+            role="alert"
+            className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm font-medium text-danger"
+          >
             {serverError}
           </p>
         ) : null}
@@ -54,11 +59,23 @@ export function RegisterPage() {
           <Input id="reg-name" autoComplete="name" placeholder="Asha Rao" {...register("displayName")} />
         </Field>
         <Field label="Email" htmlFor="reg-email" error={errors.email?.message}>
-          <Input id="reg-email" type="email" autoComplete="email" placeholder="you@example.com" {...register("email")} />
+          <Input
+            id="reg-email"
+            type="email"
+            autoComplete="email"
+            placeholder="you@example.com"
+            {...register("email")}
+          />
         </Field>
         <Field label="Password" htmlFor="reg-password" error={errors.password?.message}>
           <div className="relative">
-            <Input id="reg-password" type={showPassword ? "text" : "password"} autoComplete="new-password" placeholder="At least 12 characters" {...register("password")} />
+            <Input
+              id="reg-password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="new-password"
+              placeholder="At least 12 characters"
+              {...register("password")}
+            />
             <button
               type="button"
               aria-label={showPassword ? "Hide password" : "Show password"}
@@ -66,7 +83,11 @@ export function RegisterPage() {
               onClick={() => setShowPassword((v) => !v)}
               className="absolute right-1 top-1/2 min-h-11 min-w-11 -translate-y-1/2 rounded-lg p-2 text-muted hover:text-ink"
             >
-              {showPassword ? <EyeOff className="h-5 w-5" aria-hidden /> : <Eye className="h-5 w-5" aria-hidden />}
+              {showPassword ? (
+                <EyeOff className="h-5 w-5" aria-hidden />
+              ) : (
+                <Eye className="h-5 w-5" aria-hidden />
+              )}
             </button>
           </div>
         </Field>

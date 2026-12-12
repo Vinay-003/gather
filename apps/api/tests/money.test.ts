@@ -20,7 +20,9 @@ describe("money conversion", () => {
 
   it("round-trips exactly, including large totals", () => {
     for (const s of ["0.01", "123456.78", "9999999.99"]) {
-      expect(paiseToRupees(rupeesToPaise(s))).toBe(s.includes(".") && s.split(".")[1]!.length === 2 ? s : `${s}.00`);
+      expect(paiseToRupees(rupeesToPaise(s))).toBe(
+        s.includes(".") && s.split(".")[1]!.length === 2 ? s : `${s}.00`,
+      );
     }
   });
 });

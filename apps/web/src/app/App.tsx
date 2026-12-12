@@ -16,7 +16,10 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-paper">
-      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:bg-accent focus:px-3 focus:py-2 focus:font-semibold">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:bg-accent focus:px-3 focus:py-2 focus:font-semibold"
+      >
         Skip to content
       </a>
       {user ? <Header user={user} onSignOut={() => auth?.signOut()} /> : null}

@@ -72,12 +72,13 @@ instance (the deployment uses Supabase).
 git clone https://github.com/Vinay-003/gather.git
 cd gather
 corepack pnpm install --frozen-lockfile
+docker compose up -d --wait
+docker compose exec db createdb -U gather gather_test
 
 # 1. Environment (never commit .env)
 cp .env.example .env
-#    DATABASE_URL=postgresql://gather:gather@localhost:5433/gather   (compose)
-#    JWT_SECRET=<at least 32 random characters>
-#    CORS_ORIGINS=http://localhost:5173
+# Replace JWT_SECRET with at least 32 random characters.
+# The example already points at Compose for development and tests.
 
 # 2. Frontend env
 printf 'VITE_API_BASE_URL=http://localhost:4000\n' > apps/web/.env.local
@@ -106,17 +107,20 @@ Notes:
 ## Tests
 
 ```bash
-# API + web unit/integration (API needs a *_test database)
-TEST_DATABASE_URL=postgresql://gather:gather@localhost:5433/gather_test \
-  corepack pnpm --filter @gather/api test
+# API + web unit/integration. Use the TEST_DATABASE_URL from the root .env
+# or set it explicitly to a disposable PostgreSQL database ending in _test.
+corepack pnpm --filter @gather/api test
 corepack pnpm --filter @gather/web test
 
-# Browser E2E (builds the web app, starts API + preview, real DB)
-corepack pnpm --filter @gather/web exec playwright test
+# Browser E2E (builds the web app, migrates/seeds the test DB, starts both servers)
+corepack pnpm --filter @gather/web exec playwright install chromium
+corepack pnpm --filter @gather/web exec playwright test --headed
 
 # Everything
 corepack pnpm run typecheck
 corepack pnpm -r run build
+corepack pnpm lint
+corepack pnpm format:check
 ```
 
 Latest results, coverage and the race-test evidence:
@@ -124,6 +128,10 @@ Latest results, coverage and the race-test evidence:
 RED→GREEN history: git log plus [docs/testing/tdd-log.md](docs/testing/tdd-log.md).
 CI (GitHub Actions, Postgres 16 service) runs the same gates on every
 push to `main`.
+
+Run the API integration suite and browser suite sequentially when they share a
+database. The API suite truncates fixtures, so concurrent runs need separate
+test databases. Playwright validates `TEST_DATABASE_URL` before writing data.
 
 ## API quickstart
 
@@ -193,13 +201,21 @@ Full contract: Swagger UI at `/api/docs` on the API host.
   exactly on the API.
 - **CI/CD:** GitHub Actions on push/PR (frozen install, typecheck,
   build, API tests with coverage on a Postgres 16 service, web tests,
-  Playwright Chromium). Deploys follow green `main` (Render
-  auto-deploy; Vercel production deploy of this commit).
+  Playwright Chromium). The audit candidate adds lint and format checks.
+  Its GitHub Actions run and production release await authorization.
+  The URLs above refer to the previously deployed baseline.
 
 ## My AI Usage
 
 Tools used:
 
+- **Codex** — mapped the implementation with local Graphify extraction,
+  audited a separate checkout, ran real PostgreSQL and headed Chromium
+  tests, wrote regressions before fixing verified defects, and updated
+  dependencies. The audit found cases missing from the original suites,
+  including a cancellation cutoff race and a lost booking response.
+  The [independent audit](docs/testing/independent-audit.md) records the
+  evidence. The full Codex conversation is listed for export below.
 - **Muse Ember 1.1 Free, via OpenCode** — the agent that executed
   this implementation inside the session whose export belongs in
   `prompts/` (see below).

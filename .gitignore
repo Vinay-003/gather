@@ -18,4 +18,3 @@ apps/api/dist/
 packages/contracts/dist/
 
 .vercel
-.env*

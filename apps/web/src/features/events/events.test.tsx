@@ -57,7 +57,13 @@ describe("BookingDialog", () => {
   const fakeBooking: BookingDto = {
     id: "33333333-3333-3333-3333-333333333333",
     eventId: baseEvent.id,
-    event: { id: baseEvent.id, name: baseEvent.name, venue: baseEvent.venue, startsAt: baseEvent.startsAt, category: "CONCERT" },
+    event: {
+      id: baseEvent.id,
+      name: baseEvent.name,
+      venue: baseEvent.venue,
+      startsAt: baseEvent.startsAt,
+      category: "CONCERT",
+    },
     tickets: 2,
     unitPrice: "499.00",
     totalPrice: "998.00",
@@ -71,7 +77,12 @@ describe("BookingDialog", () => {
     const onBooked = vi.fn();
     render(
       <MemoryRouter>
-        <BookingDialog event={{ ...baseEvent, availableSeats: 3 }} open onClose={() => undefined} onBooked={onBooked} />
+        <BookingDialog
+          event={{ ...baseEvent, availableSeats: 3 }}
+          open
+          onClose={() => undefined}
+          onBooked={onBooked}
+        />
       </MemoryRouter>,
     );
 

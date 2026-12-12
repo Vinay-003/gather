@@ -78,7 +78,11 @@ export function authAttemptLimiter(maxAttempts = 20, windowMs = 15 * 60 * 1000) 
       for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k);
     }
     if (entry.count > maxAttempts) {
-      next(new AppError(429, "RATE_LIMITED", "Too many authentication attempts, try again later", { retryAfterSeconds: 60 }));
+      next(
+        new AppError(429, "RATE_LIMITED", "Too many authentication attempts, try again later", {
+          retryAfterSeconds: 60,
+        }),
+      );
       return;
     }
     next();

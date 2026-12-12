@@ -1,5 +1,47 @@
 # Test report
 
+## Coverage follow-up
+
+On Node 22.22.2 and PostgreSQL 16.16, the API coverage suite passed
+**74 tests** with **92.16% lines** (565/613) and **84.50% branches**
+(338/400). The source scope is unchanged. Vitest now enforces the
+85% line and 80% branch minimums in the existing CI coverage step.
+
+The added cases cover startup configuration, administrator provisioning
+and repeat runs, migration rollback and retry, seed reruns after a
+customer booking, login rate-limit recovery, readiness during database
+failure, request correlation, search boundaries, and capacity limits.
+
+## Independent audit results
+
+The clean-clone audit used Windows, Node 22.22.2, pnpm 10.15.0,
+PostgreSQL 16.16 and actual headed Chromium. The original measurements
+below remain as development history.
+
+| Check | Total | Passed | Failed | Skipped |
+|---|---:|---:|---:|---:|
+| API unit and real PostgreSQL integration tests | 60 | 60 | 0 | 0 |
+| Web component and format tests | 9 | 9 | 0 | 0 |
+| Headed Chromium | 10 | 10 | 0 | 0 |
+| Independent HTTP and concurrency scenarios | 40 | 40 | 0 | 0 |
+
+Frozen install, lint, format check, typecheck, production build,
+empty-database migration, repeated seeding and admin provisioning passed.
+`pnpm audit --json` reported zero advisories on the candidate.
+
+Vitest 4.1.12 with V8 reported **82.38% lines, 73.75% branches and
+86.11% functions** with the explicit API source include. The baseline
+reproduced **82.26% lines and 77.38% branches** with Vitest 3.2.7.
+Source mapping changed between tool versions. Neither run met both
+planned targets of 85% lines and 80% branches. The CLI smoke tests ran
+separately and their coverage was not added to the Vitest result.
+
+See the [independent audit](independent-audit.md), [concurrency
+report](concurrency-report.md), [idempotency report](idempotency-report.md),
+[headed browser report](browser-e2e-report.md), and
+[security audit](security-audit.md). GitHub Actions has no matching run for
+the local candidate. The recorded green main run applies to the baseline.
+
 Generated from actual runs during development; see `tdd-log.md` for the
 per-slice RED→GREEN record embedded in git history.
 

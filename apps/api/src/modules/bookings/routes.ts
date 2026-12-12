@@ -37,7 +37,12 @@ export function createBookingsRouter(deps: BookingsRouterDeps): Router {
     asyncHandler(async (req, res) => {
       if (!req.user) throw AppError.unauthorized();
       const id = parseUuidParam(req.params.id, "booking id");
-      if (req.body !== undefined && typeof req.body === "object" && req.body !== null && Object.keys(req.body).length > 0) {
+      if (
+        req.body !== undefined &&
+        typeof req.body === "object" &&
+        req.body !== null &&
+        Object.keys(req.body).length > 0
+      ) {
         throw AppError.validation("Cancel expects an empty body");
       }
       res.status(200).json(await bookingsService.cancel(req.user.id, id));
