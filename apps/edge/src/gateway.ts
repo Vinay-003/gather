@@ -9,8 +9,14 @@ import {
   waitingRoomJoinSchema,
 } from "@gather/contracts";
 import type { verifyAccessToken } from "./security/auth.js";
+import {
+  checkRateLimit,
+  rateLimitWindowSeconds,
+  type RateLimitEnv,
+  type RateLimitScope,
+} from "./security/rate-limit.js";
 
-export interface GatewayEnv {
+export interface GatewayEnv extends RateLimitEnv {
   BACKEND_ORIGIN: string;
   FRONTEND_ORIGIN: string;
   JWT_SECRET: string;
@@ -39,36 +45,66 @@ interface Route {
   methods: Partial<Record<string, BodySchema | null>>;
   public?: boolean;
   waitingRoom?: boolean;
+  rateLimits?: Partial<Record<string, RateLimitScope>>;
 }
 
 // Each dynamic capture is a UUID. Static routes precede dynamic ones.
 const routes: Route[] = [
   { pattern: /^\/health\/(?:live|ready)$/, methods: { GET: null }, public: true },
   { pattern: /^\/api\/openapi\.json$/, methods: { GET: null }, public: true },
-  { pattern: /^\/api\/auth\/register$/, methods: { POST: registerSchema }, public: true },
-  { pattern: /^\/api\/auth\/login$/, methods: { POST: loginSchema }, public: true },
+  {
+    pattern: /^\/api\/auth\/register$/,
+    methods: { POST: registerSchema },
+    public: true,
+    rateLimits: { POST: "register" },
+  },
+  {
+    pattern: /^\/api\/auth\/login$/,
+    methods: { POST: loginSchema },
+    public: true,
+    rateLimits: { POST: "login" },
+  },
   { pattern: /^\/api\/auth\/me$/, methods: { GET: null } },
-  { pattern: /^\/api\/admin\/events$/, methods: { GET: null } },
+  { pattern: /^\/api\/admin\/events$/, methods: { GET: null }, rateLimits: { GET: "admin-events" } },
   {
     pattern: /^\/api\/events\/([^/]+)\/waiting-room\/join$/,
     methods: { POST: waitingRoomJoinSchema },
     waitingRoom: true,
+    rateLimits: { POST: "join-waiting-room" },
   },
   {
     pattern: /^\/api\/events\/([^/]+)\/waiting-room\/(?:me|status)$/,
     methods: { GET: null },
     waitingRoom: true,
+    rateLimits: { GET: "waiting-room-status" },
   },
   { pattern: /^\/api\/events\/search$/, methods: { GET: null } },
-  { pattern: /^\/api\/events$/, methods: { GET: null, POST: createEventSchema } },
-  { pattern: /^\/api\/events\/([^/]+)\/book$/, methods: { POST: bookTicketsSchema } },
-  { pattern: /^\/api\/events\/([^/]+)\/add-seats$/, methods: { POST: addSeatsSchema } },
+  {
+    pattern: /^\/api\/events$/,
+    methods: { GET: null, POST: createEventSchema },
+    rateLimits: { POST: "create-event" },
+  },
+  {
+    pattern: /^\/api\/events\/([^/]+)\/book$/,
+    methods: { POST: bookTicketsSchema },
+    rateLimits: { POST: "book" },
+  },
+  {
+    pattern: /^\/api\/events\/([^/]+)\/add-seats$/,
+    methods: { POST: addSeatsSchema },
+    rateLimits: { POST: "add-seats" },
+  },
   {
     pattern: /^\/api\/events\/([^/]+)$/,
     methods: { GET: null, PUT: updateEventSchema, DELETE: null },
+    rateLimits: { PUT: "update-event", DELETE: "delete-event" },
   },
   { pattern: /^\/api\/bookings\/me$/, methods: { GET: null } },
-  { pattern: /^\/api\/bookings\/([^/]+)\/cancel$/, methods: { POST: null } },
+  {
+    pattern: /^\/api\/bookings\/([^/]+)\/cancel$/,
+    methods: { POST: null },
+    rateLimits: { POST: "cancel-booking" },
+  },
 ];
 
 const bodyLimit = 32 * 1024;
@@ -249,11 +285,30 @@ export function createGateway({ forward, verify, timeoutMs = upstreamTimeoutMs }
         headers.set("access-control-allow-headers", requestHeaders.join(", "));
         return new Response(null, { status: 204, headers });
       }
-      if (!match.route.public && !(await verify(request.headers.get("authorization"), settings))) {
+      const principal = match.route.public
+        ? null
+        : await verify(request.headers.get("authorization"), settings);
+      if (!match.route.public && !principal) {
         throw new GatewayError(401, "UNAUTHORIZED", "Authentication required or token invalid");
       }
       if (match.id !== undefined && !uuidSchema.safeParse(match.id).success) {
         throw new GatewayError(400, "VALIDATION_ERROR", "Invalid identifier: expected a UUID");
+      }
+      const rateLimitScope = match.route.rateLimits?.[method === "HEAD" ? "GET" : method];
+      if (rateLimitScope) {
+        const result = await checkRateLimit(settings, rateLimitScope, request.headers, principal?.sub);
+        if (result === "limited") {
+          headers.set("retry-after", String(rateLimitWindowSeconds));
+          throw new GatewayError(429, "RATE_LIMITED", "Too many requests");
+        }
+        if (result === "unavailable") {
+          headers.set("retry-after", "2");
+          throw new GatewayError(
+            503,
+            "TEMPORARILY_UNAVAILABLE",
+            "Traffic protection is temporarily unavailable",
+          );
+        }
       }
       const schema = match.route.methods[method] ?? null;
       const body = await validateBody(request, schema);

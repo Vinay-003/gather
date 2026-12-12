@@ -4,3 +4,4 @@ FRONTEND_ORIGIN=http://localhost:5173
 JWT_SECRET=gather-local-example-change-to-match-the-api
 JWT_ISSUER=gather
 JWT_AUDIENCE=gather-web
+RATE_LIMIT_ENABLED=false
