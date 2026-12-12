@@ -198,7 +198,7 @@ function copyHeaders(source: Headers, names: string[], target = new Headers()): 
   return target;
 }
 
-async function readBoundedBody(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
+async function readBoundedBody(request: Request, timeoutMs: number): Promise<Uint8Array<ArrayBuffer> | null> {
   if (Number(request.headers.get("content-length")) > bodyLimit) {
     throw new GatewayError(413, "PAYLOAD_TOO_LARGE", "JSON body exceeds 32 KiB");
   }
@@ -209,10 +209,11 @@ async function readBoundedBody(request: Request): Promise<Uint8Array<ArrayBuffer
 
   const reader = request.body.getReader();
   const buffer = new Uint8Array(bodyLimit);
+  const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), request.signal]);
   let bytesRead = 0;
   try {
     while (true) {
-      const chunk = await reader.read();
+      const chunk = await readWithAbort(reader, signal);
       // workerd may supply a stream for a bodyless POST.
       if (chunk.done) return bytesRead === 0 ? null : buffer.subarray(0, bytesRead);
       if (chunk.value.byteLength === 0) continue;
@@ -233,11 +234,52 @@ async function readBoundedBody(request: Request): Promise<Uint8Array<ArrayBuffer
   }
 }
 
+function readWithAbort(reader: ReadableStreamDefaultReader<Uint8Array>, signal: AbortSignal) {
+  return new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+    const abort = () => {
+      void reader.cancel().catch(() => {});
+      reject(signal.reason);
+    };
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    void reader
+      .read()
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+async function readSaleBody(response: Response, signal: AbortSignal): Promise<unknown> {
+  if (!response.body || Number(response.headers.get("content-length")) > bodyLimit)
+    throw waitingRoomUnavailable();
+  const reader = response.body.getReader();
+  const bytes = new Uint8Array(bodyLimit);
+  let length = 0;
+  try {
+    while (true) {
+      const chunk = await readWithAbort(reader, signal);
+      if (chunk.done) break;
+      if (length + chunk.value.byteLength > bodyLimit) {
+        void reader.cancel().catch(() => {});
+        throw waitingRoomUnavailable();
+      }
+      bytes.set(chunk.value, length);
+      length += chunk.value.byteLength;
+    }
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, length)),
+    );
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function validateBody(
   request: Request,
   schema: BodySchema | null,
+  timeoutMs: number,
 ): Promise<{ body: Uint8Array<ArrayBuffer> | null; data: unknown }> {
-  const body = await readBoundedBody(request);
+  const body = await readBoundedBody(request, timeoutMs);
   let parsed: unknown;
   if (body?.byteLength) {
     try {
@@ -346,7 +388,7 @@ async function waitingRoomResponse(
   }
   const local = settings.LOCAL_DEVELOPMENT === "true";
   const joining = request.method === "POST";
-  const { data } = await validateBody(request, joining ? waitingRoomJoinSchema : null);
+  const { data } = await validateBody(request, joining ? waitingRoomJoinSchema : null, timeoutMs);
   const join = joining ? (data as WaitingRoomJoin) : null;
   const destination = parseConfiguredOrigin(settings.BACKEND_ORIGIN, local);
   destination.pathname = `/api/events/${eventId}/sale`;
@@ -372,7 +414,7 @@ async function waitingRoomResponse(
     void sale.body?.cancel().catch(() => {});
     throw waitingRoomUnavailable();
   }
-  const parsed = saleConfigSchema.safeParse(await sale.json());
+  const parsed = saleConfigSchema.safeParse(await readSaleBody(sale, signal));
   if (!parsed.success || parsed.data.eventId.toLowerCase() !== eventId) throw waitingRoomUnavailable();
   if (parsed.data.bookingMode !== "QUEUED") {
     throw new GatewayError(409, "WAITING_ROOM_NOT_OPEN", "This event does not use a waiting room");
@@ -517,7 +559,7 @@ export function createGateway({
         );
       }
       const schema = match.route.methods[method] ?? null;
-      const { body } = await validateBody(request, schema);
+      const { body } = await validateBody(request, schema, timeoutMs);
 
       const destination = parseConfiguredOrigin(settings.BACKEND_ORIGIN, local);
       destination.pathname = url.pathname;
