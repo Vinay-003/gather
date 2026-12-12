@@ -28,6 +28,106 @@ function harness(timeoutMs = 12_000) {
 }
 
 describe("gateway", () => {
+  it("uses the authoritative sale and verified principal for a new join, then recovers without another challenge", async () => {
+    const saleGeneration = "00000000-0000-4000-8000-000000000002";
+    const entry = {
+      entryId: "00000000-0000-4000-8000-000000000003",
+      eventId,
+      saleGeneration,
+      requestedQuantity: 2,
+      status: "WAITING",
+      position: 1,
+      bookingRequestId: null,
+      bookingId: null,
+      failureCode: null,
+      pollAfterMs: 30_000,
+    };
+    const sale = {
+      eventId,
+      saleGeneration,
+      bookingMode: "QUEUED",
+      saleStatus: "SALE_OPEN",
+      queuePolicy: "FIFO",
+      waitingRoomOpensAt: null,
+      saleOpensAt: "2020-01-01T00:00:00Z",
+      saleClosesAt: "2099-01-01T00:00:00Z",
+      maxTicketsPerUser: 4,
+      admissionBatchSize: 5,
+    };
+    const forward = vi.fn(async (_request: Request) => Response.json(sale));
+    const verify = vi.fn(async () => ({ sub: eventId }));
+    const verifyChallenge = vi.fn(async () => "verified" as const);
+    const join = vi.fn(async () => ({ kind: "entry" as const, entry, created: true }));
+    const findJoin = vi
+      .fn<() => Promise<{ kind: "missing" } | { kind: "entry"; entry: typeof entry; created: boolean }>>()
+      .mockResolvedValueOnce({ kind: "missing" })
+      .mockResolvedValueOnce({ kind: "entry", entry, created: false });
+    const getEntry = vi.fn(async () => entry);
+    const getByName = vi.fn(() => ({ findJoin, join, getEntry }));
+    const config = {
+      ...settings,
+      HIGH_DEMAND_BOOKING_ENABLED: "true",
+      TURNSTILE_ENABLED: "true",
+      TURNSTILE_SECRET: "local-test-placeholder",
+      TURNSTILE_HOSTNAME: "frontend.example.com",
+      TURNSTILE_ACTION: "waiting-room-join",
+      WAITING_ROOM: { getByName },
+    };
+    const handle = gateway.createGateway({ forward, verify, verifyChallenge });
+    const post = (body: object) =>
+      handle(
+        request(`/api/events/${eventId}/waiting-room/join`, {
+          method: "POST",
+          headers: { authorization, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        config,
+      );
+    const input = { quantity: 2, idempotencyKey: eventId };
+    expect((await post({ ...input, turnstileToken: "test-token" })).status).toBe(202);
+    expect((await post(input)).status).toBe(200);
+    expect(getByName).toHaveBeenCalledWith(`${eventId}:${saleGeneration}`);
+    expect(forward.mock.calls[0]?.[0].url).toBe(`${backend}/api/events/${eventId}/sale`);
+    expect(forward.mock.calls[0]?.[0].headers.get("authorization")).toBe(authorization);
+    expect(join).toHaveBeenCalledOnce();
+    expect(join).toHaveBeenCalledWith({ eventId, saleGeneration, userId: eventId, ...input }, sale);
+    const status = await handle(
+      request(`/api/events/${eventId}/waiting-room/me`, {
+        headers: { authorization },
+      }),
+      config,
+    );
+    expect(status.status).toBe(200);
+    expect(await status.json()).toEqual(entry);
+    expect(verifyChallenge).toHaveBeenCalledOnce();
+  });
+
+  it("does not call the waiting room or challenge verifier when the origin cannot confirm a sale", async () => {
+    const verify = vi.fn(async () => ({ sub: eventId }));
+    const verifyChallenge = vi.fn(async () => "verified" as const);
+    const getByName = vi.fn();
+    const forward = vi.fn(async () => Response.json({ error: "Busy" }, { status: 503 }));
+    const handle = gateway.createGateway({ forward, verify, verifyChallenge });
+    const config = {
+      ...settings,
+      HIGH_DEMAND_BOOKING_ENABLED: "true",
+      TURNSTILE_ENABLED: "true",
+      WAITING_ROOM: { getByName },
+    };
+    const response = await handle(
+      request(`/api/events/${eventId}/waiting-room/join`, {
+        method: "POST",
+        headers: { authorization, "content-type": "application/json" },
+        body: JSON.stringify({ quantity: 1, idempotencyKey: eventId, turnstileToken: "test-token" }),
+      }),
+      config,
+    );
+    expect(response.status).toBe(503);
+    expect(forward).toHaveBeenCalledOnce();
+    expect(getByName).not.toHaveBeenCalled();
+    expect(verifyChallenge).not.toHaveBeenCalled();
+  });
+
   it("uses a bounded auth key based on the edge IP and keeps login and registration distinct", async () => {
     const { forward, handle } = harness();
     const limit = vi.fn(async () => ({ success: true }));
