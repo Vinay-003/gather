@@ -49,6 +49,7 @@ describe("edge access token verification", () => {
       sign({}, undefined, "other-test-signing-secret"),
       `${sign()} extra`,
       `${sign()}=`,
+      `${sign()}\n`,
     ];
     for (const authorization of invalid) {
       await expect(verifyAccessToken(authorization, config)).resolves.toBeNull();
