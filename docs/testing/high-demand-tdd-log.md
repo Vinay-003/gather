@@ -34,6 +34,7 @@ At this point the worker and Durable Object did not exist. Schema checks alone d
 | Behavior | RED | GREEN | Evidence |
 | --- | --- | --- | --- |
 | Look up the current sale only for an authenticated existing user | `283d2ba` | `12cc4e8` | The PostgreSQL-backed test first returned 404 for the missing route, then passed for anonymous, missing-sale, current-sale and deleted-user cases. |
+| Include the sale lookup in the API reference | `5c8ab82` | `9915532` | The OpenAPI route-coverage test failed for the missing route and passed after its response schema was documented. |
 | Persist FIFO queue entries and recover them after eviction | `3b61853` | `9089cdc` | Worker-runtime tests exercise SQLite sequence allocation, duplicate joins, isolation and eviction recovery. |
 | Route authenticated queue joins and status requests | `21af7b6` | `1cfc411` | Worker-runtime gateway tests exercise origin authorization, generation isolation and replay. |
 | Reject invalid sale windows before consuming a challenge | `da6f205` | `df914e9` | Gateway and Durable Object use the same window policy. |
