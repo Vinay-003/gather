@@ -45,7 +45,8 @@ it("parses high-demand feature flags explicitly and defaults them off", () => {
     "BOOKING_WORKER_ENABLED",
     "OUTBOX_DISPATCHER_ENABLED",
     "TURNSTILE_ENABLED",
-  ]) vi.stubEnv(key, "false");
+  ])
+    vi.stubEnv(key, "false");
   expect(loadConfig(overrides)).toMatchObject({
     highDemandBookingEnabled: false,
     bookingWorkerEnabled: false,
