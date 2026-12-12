@@ -28,6 +28,19 @@ function harness(timeoutMs = 12_000) {
 }
 
 describe("gateway", () => {
+  it("forwards a cancellation with an empty request stream and no content type", async () => {
+    const { forward, handle } = harness();
+    const empty = new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
+    const path = `/api/bookings/${eventId}/cancel`;
+    const reply = await handle(
+      request(path, { method: "POST", headers: { authorization }, body: empty }),
+      settings,
+    );
+    expect(reply.status).toBe(200);
+    expect(forward.mock.calls[0]?.[0].headers.get("content-type")).toBeNull();
+    expect(await forward.mock.calls[0]?.[0].text()).toBe("");
+  });
+
   it("verifies a signed token on the default Worker and does not forward forged tokens", async () => {
     const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
     const header = encode({ alg: "HS256", typ: "JWT" });
