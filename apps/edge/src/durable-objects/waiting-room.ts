@@ -283,18 +283,8 @@ export class WaitingRoom extends DurableObject {
     }
     const config = parsed.data;
     const limit = readiness?.maxOutstanding ?? defaultMaxOutstanding;
-    if (
-      readiness?.backendHealthy !== true ||
-      readiness.inventoryAvailable !== true ||
-      !Number.isInteger(limit) ||
-      limit < 1 ||
-      limit > 100
-    )
-      return { kind: "paused" };
-
     const result = this.ctx.storage.transactionSync<PrepareAdmissionResult>(() => {
       const now = Date.now();
-      if (config.saleStatus !== "SALE_OPEN" || !saleAcceptsJoins(config, now)) return { kind: "paused" };
       const sequence = this.#state().admission_cursor + 1;
       const head = this.ctx.storage.sql
         .exec<AdmissionRow>(
@@ -305,9 +295,18 @@ export class WaitingRoom extends DurableObject {
           sequence,
         )
         .toArray()[0];
-      if (!head) return { kind: "empty" };
+      const canPrepare =
+        readiness?.backendHealthy === true &&
+        readiness.inventoryAvailable === true &&
+        Number.isInteger(limit) &&
+        limit >= 1 &&
+        limit <= 100 &&
+        config.saleStatus === "SALE_OPEN" &&
+        saleAcceptsJoins(config, now);
+      if (!head) return { kind: canPrepare ? "empty" : "paused" };
       let admissionId = head.admission_id;
       if (head.status === "WAITING" && !admissionId) {
+        if (!canPrepare) return { kind: "paused" };
         const outstanding = this.ctx.storage.sql
           .exec<{ count: number }>(
             `SELECT COUNT(*) AS count FROM (
