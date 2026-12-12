@@ -1,4 +1,6 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import worker from "../src/index.js";
 import * as gateway from "../src/index.js";
 
 const origin = "https://frontend.example.com";
@@ -17,15 +19,46 @@ function request(path: string, init: RequestInit = {}) {
   return new Request(`https://gateway.example.com${path}`, init);
 }
 
-function harness() {
+function harness(timeoutMs = 12_000) {
   const forward = vi.fn(async (req: Request) => {
     return Response.json({ observed: new URL(req.url).pathname }, { headers: { "retry-after": "2" } });
   });
   const verify = vi.fn(async (header: string | null) => (header === authorization ? { sub: eventId } : null));
-  return { forward, verify, handle: gateway.createGateway({ forward, verify }) };
+  return { forward, verify, handle: gateway.createGateway({ forward, verify, timeoutMs }) };
 }
 
 describe("gateway", () => {
+  it("verifies a signed token on the default Worker and does not forward forged tokens", async () => {
+    const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const header = encode({ alg: "HS256", typ: "JWT" });
+    const claims = encode({
+      sub: eventId,
+      iss: settings.JWT_ISSUER,
+      aud: settings.JWT_AUDIENCE,
+      exp: Math.floor(Date.now() / 1000) + 60,
+    });
+    const message = `${header}.${claims}`;
+    const sign = (key: string) => createHmac("sha256", key).update(message).digest("base64url");
+    const forward = vi.fn(async () => Response.json({ items: [] }));
+    vi.stubGlobal("fetch", forward);
+    try {
+      const fetchEvents = (key: string) =>
+        worker.fetch(
+          request("/api/events", {
+            headers: { authorization: `Bearer ${message}.${sign(key)}` },
+          }),
+          settings,
+        );
+      const valid = await fetchEvents(settings.JWT_SECRET);
+      expect(valid.status).toBe(200);
+      expect(await valid.json()).toEqual({ items: [] });
+      expect((await fetchEvents("someone-else-signed-this-token")).status).toBe(401);
+      expect(forward).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("proxies only the fixed upstream and preserves status, body, idempotency and correlation", async () => {
     const { forward, handle } = harness();
     forward.mockResolvedValueOnce(
@@ -163,20 +196,20 @@ describe("gateway", () => {
   });
 
   it("does not follow upstream redirects or retry writes after a timeout", async () => {
-    const { forward, handle } = harness();
+    const { forward, handle } = harness(30);
     const create = request("/api/auth/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: "{}",
+      body: '{"email":"user@example.com","displayName":"Test User","password":"password-12345"}',
     });
     forward.mockResolvedValueOnce(Response.redirect("https://other.example.com", 307));
     expect((await handle(create.clone(), settings)).status).toBe(502);
     const attempt = forward.mock.calls[0]?.[0];
     expect(attempt?.redirect).toBe("manual");
-    forward.mockImplementationOnce(async () => {
-      throw new DOMException("Aborted", "TimeoutError");
-    });
-    expect((await handle(create, settings)).status).toBe(503);
+    forward.mockImplementationOnce(() => new Promise<Response>(() => {}));
+    const timeout = await handle(create, settings);
+    expect(timeout.status).toBe(503);
+    expect(timeout.headers.get("retry-after")).toBe("2");
     expect(forward).toHaveBeenCalledTimes(2);
   });
 });
