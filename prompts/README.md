@@ -17,12 +17,10 @@ except for local machine paths redacted as `<LOCAL_USER_HOME>` or
    was opened and verified accessible without login on 2026-12-12. It
    contains the implementation planning discussion and subsequent audit
    requests and findings.
-3. **Codex project and audit** — [codex-session.md](./codex-session.md) is
-   the Markdown conversation record supplied by the project owner. Local
-   home paths were redacted. It covers the project work through the coverage
-   CI result for commit `c9e22d7`.
+3. **Codex project, audit, and release** — [codex-session.md](./codex-session.md)
+   is the updated conversation export supplied by the project owner. It
+   covers the project work through the production verification after PRs #1
+   and #2. Only local home paths were redacted.
 
-The supplied Codex record ends before the current AI-history setup and merge
-work. Export the completed Codex conversation after this work and replace
-`codex-session.md` before treating the repository's AI-history disclosure as
-final. Do not replace the tool export with a summary.
+The export ends with the production verification. It predates the subsequent
+submission readiness check and Git history cleanup.
