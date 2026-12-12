@@ -11,7 +11,7 @@ Baseline `599f560497748fc8a83a4be4265f1b4153adedc0`.
 | Additive schema supports durable sale records | `59c2a76` | `22b2c37` | Migration tests failed before migration 0002 existed; 2 passed after. Tested fresh and populated PostgreSQL schemas. |
 | Queue failure fields only belong to rejected requests | After `22b2c37` | `cfca91e` | A pending update incorrectly accepted failure data before the fix; migration tests pass with the constraint and public grant revocation. |
 
-The worker, durable object, admission, outbox delivery and activation controls are not implemented yet. Schema checks do not themselves provide FIFO, lease fencing or booking identity checks.
+At this point the worker and Durable Object did not exist. Schema checks alone do not provide FIFO, lease fencing or booking identity checks.
 
 ## Phase 2 edge gateway
 
@@ -25,11 +25,16 @@ The worker, durable object, admission, outbox delivery and activation controls a
 
 | Behavior | RED | GREEN | Evidence |
 | --- | --- | --- | --- |
-| Validate Turnstile responses against Siteverify | `d560f64` | `52511d4` | Worker tests cover verification, hostname and action checks, provider errors and timeout. The verifier is not yet connected to queue joins. |
+| Validate Turnstile responses against Siteverify | `d560f64` | `52511d4` | Worker tests cover verification, hostname and action checks, provider errors and timeout. The verifier was later connected to queue joins in `1cfc411`. |
 | Limit sensitive routes and fail closed when the limiter fails | `c83815d` | `bbdb48c` | Worker tests and real local curl requests cover throttling, independent users and the retry header. |
+| Restrict the challenge bypass to local development | `5820db5` | `2f5726c` | Gateway tests reject non-loopback configured origins and requests even when local development is enabled. |
 
 ## Phase 4 waiting-room foundation (in progress)
 
 | Behavior | RED | GREEN | Evidence |
 | --- | --- | --- | --- |
 | Look up the current sale only for an authenticated existing user | `283d2ba` | `12cc4e8` | The PostgreSQL-backed test first returned 404 for the missing route, then passed for anonymous, missing-sale, current-sale and deleted-user cases. |
+| Persist FIFO queue entries and recover them after eviction | `3b61853` | `9089cdc` | Worker-runtime tests exercise SQLite sequence allocation, duplicate joins, isolation and eviction recovery. |
+| Route authenticated queue joins and status requests | `21af7b6` | `1cfc411` | Worker-runtime gateway tests exercise origin authorization, generation isolation and replay. |
+| Reject invalid sale windows before consuming a challenge | `da6f205` | `df914e9` | Gateway and Durable Object use the same window policy. |
+| Guide clients to poll more slowly | `a9ac04e` | `df914e9` | Waiting-room tests verify 15 seconds near the cursor and 30 seconds farther back. This is guidance, not an enforced global load limit. |
