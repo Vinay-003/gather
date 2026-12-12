@@ -19,6 +19,7 @@ const envSchema = z.object({
   BOOKING_WORKER_ENABLED: featureFlag,
   OUTBOX_DISPATCHER_ENABLED: featureFlag,
   TURNSTILE_ENABLED: featureFlag,
+  INTERNAL_ADMISSION_KEYS: z.string().optional(),
 });
 
 export interface Config {
@@ -35,6 +36,7 @@ export interface Config {
   bookingWorkerEnabled: boolean;
   outboxDispatcherEnabled: boolean;
   turnstileEnabled: boolean;
+  internalAdmissionKeys: { id: string; secret: Uint8Array }[];
 }
 
 export type ConfigOverrides = { [K in keyof Config]?: Config[K] | undefined };
@@ -58,6 +60,7 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
     OUTBOX_DISPATCHER_ENABLED:
       overrides.outboxDispatcherEnabled?.toString() ?? process.env.OUTBOX_DISPATCHER_ENABLED,
     TURNSTILE_ENABLED: overrides.turnstileEnabled?.toString() ?? process.env.TURNSTILE_ENABLED,
+    INTERNAL_ADMISSION_KEYS: process.env.INTERNAL_ADMISSION_KEYS,
   };
   const parsed = envSchema.safeParse(raw);
   if (!parsed.success) {
@@ -65,6 +68,32 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
     throw new Error(`Invalid environment configuration: ${issues}`);
   }
   const e = parsed.data;
+  let internalAdmissionKeys = overrides.internalAdmissionKeys;
+  if (!internalAdmissionKeys) {
+    internalAdmissionKeys = (e.INTERNAL_ADMISSION_KEYS ?? "")
+      .split(",")
+      .filter(Boolean)
+      .map((entry) => {
+        const [id, secret, extra] = entry.split(":");
+        if (
+          !id ||
+          !secret ||
+          extra !== undefined ||
+          !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id) ||
+          !/^(?:[0-9a-f]{2}){32,64}$/.test(secret)
+        )
+          throw new Error("Invalid internal admission key configuration");
+        return { id, secret: Uint8Array.from(Buffer.from(secret, "hex")) };
+      });
+  }
+  if (
+    internalAdmissionKeys.length > 4 ||
+    new Set(internalAdmissionKeys.map((k) => k.id)).size !== internalAdmissionKeys.length ||
+    internalAdmissionKeys.some(
+      (k) => !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(k.id) || k.secret.length < 32 || k.secret.length > 64,
+    )
+  )
+    throw new Error("Invalid internal admission key configuration");
   return {
     port: e.PORT,
     nodeEnv: e.NODE_ENV,
@@ -81,5 +110,6 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
     bookingWorkerEnabled: e.BOOKING_WORKER_ENABLED,
     outboxDispatcherEnabled: e.OUTBOX_DISPATCHER_ENABLED,
     turnstileEnabled: e.TURNSTILE_ENABLED,
+    internalAdmissionKeys,
   };
 }

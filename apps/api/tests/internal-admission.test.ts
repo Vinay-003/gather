@@ -10,33 +10,90 @@ const pool = makePool();
 const secret = new Uint8Array(32).fill(42);
 const key = { id: "edge1", secret };
 const path = "/internal/booking-requests/admit";
-const config = loadConfig({ nodeEnv: "test", databaseUrl: testDatabaseUrl(), jwtSecret: TEST_JWT_SECRET, corsOrigins: ["http://localhost:5173"], logLevel: "silent", highDemandBookingEnabled: true, internalAdmissionKeys: [key] });
-const app = createApp({pool,config});
-const eventId = randomUUID(), saleGeneration = randomUUID(), userId = randomUUID();
+const config = loadConfig({
+  nodeEnv: "test",
+  databaseUrl: testDatabaseUrl(),
+  jwtSecret: TEST_JWT_SECRET,
+  corsOrigins: ["http://localhost:5173"],
+  logLevel: "silent",
+  highDemandBookingEnabled: true,
+  internalAdmissionKeys: [key],
+});
+const app = createApp({ pool, config });
+const eventId = randomUUID(),
+  saleGeneration = randomUUID(),
+  userId = randomUUID();
 beforeEach(async () => {
   await resetDb(pool);
   await pool.query("TRUNCATE internal_request_nonces");
-  await pool.query("INSERT INTO users(id,email,display_name,password_hash) VALUES ($1,'signed@test.invalid','Test','hash')", [userId]);
-  await pool.query("INSERT INTO events(id,code,name,venue,category,starts_at,price_paise,capacity,available_seats) VALUES ($1,'SIGNED','Test','Hall','CONCERT',now()+interval '1 day',100,10,10)", [eventId]);
-  await pool.query("INSERT INTO event_sales(event_id,sale_generation,booking_mode,sale_status,sale_opens_at,sale_closes_at) VALUES ($1,$2,'QUEUED','SALE_OPEN',now()-interval '1 hour',now()+interval '1 hour')", [eventId,saleGeneration]);
+  await pool.query(
+    "INSERT INTO users(id,email,display_name,password_hash) VALUES ($1,'signed@test.invalid','Test','hash')",
+    [userId],
+  );
+  await pool.query(
+    "INSERT INTO events(id,code,name,venue,category,starts_at,price_paise,capacity,available_seats) VALUES ($1,'SIGNED','Test','Hall','CONCERT',now()+interval '1 day',100,10,10)",
+    [eventId],
+  );
+  await pool.query(
+    "INSERT INTO event_sales(event_id,sale_generation,booking_mode,sale_status,sale_opens_at,sale_closes_at) VALUES ($1,$2,'QUEUED','SALE_OPEN',now()-interval '1 hour',now()+interval '1 hour')",
+    [eventId, saleGeneration],
+  );
 });
-afterAll(async () => { await pool.end(); });
-function payload(sequenceNumber=1) { return {eventId,saleGeneration,userId,sequenceNumber,quantity:2,admissionId:randomUUID(),waitingEntryId:randomUUID(),payloadHash:createHash('sha256').update(JSON.stringify([eventId,saleGeneration,userId,2])).digest('hex')}; }
-async function signed(body: string, nonce = randomUUID()) {
-  const fields = await signInternalRequest({sender:'edge',recipient:'api',method:'POST',path,body:new TextEncoder().encode(body)},key,{timestamp:Math.floor(Date.now()/1000),nonce});
-  return {'x-gather-key-id':fields.keyId,'x-gather-timestamp':fields.timestamp,'x-gather-nonce':fields.nonce,'x-gather-signature':fields.signature,'content-type':'application/json'};
+afterAll(async () => {
+  await pool.end();
+});
+function payload(sequenceNumber = 1) {
+  return {
+    eventId,
+    saleGeneration,
+    userId,
+    sequenceNumber,
+    quantity: 2,
+    admissionId: randomUUID(),
+    waitingEntryId: randomUUID(),
+    payloadHash: createHash("sha256")
+      .update(JSON.stringify([eventId, saleGeneration, userId, 2]))
+      .digest("hex"),
+  };
 }
-it('accepts signed admission once, rejects nonce replay, and allows fresh-nonce idempotent retry', async () => {
-  const body=JSON.stringify(payload()); const headers=await signed(body);
-  const first=await request(app).post(path).set(headers).send(body);
+async function signed(body: string, nonce = randomUUID()) {
+  const fields = await signInternalRequest(
+    { sender: "edge", recipient: "api", method: "POST", path, body: new TextEncoder().encode(body) },
+    key,
+    { timestamp: Math.floor(Date.now() / 1000), nonce },
+  );
+  return {
+    "x-gather-key-id": fields.keyId,
+    "x-gather-timestamp": fields.timestamp,
+    "x-gather-nonce": fields.nonce,
+    "x-gather-signature": fields.signature,
+    "content-type": "application/json",
+  };
+}
+it("accepts signed admission once, rejects nonce replay, and allows fresh-nonce idempotent retry", async () => {
+  const body = JSON.stringify(payload());
+  const headers = await signed(body);
+  const first = await request(app).post(path).set(headers).send(body);
   expect(first.status).toBe(200);
   expect((await request(app).post(path).set(headers).send(body)).status).toBe(401);
-  const retry=await request(app).post(path).set(await signed(body)).send(body);
-  expect(retry.status).toBe(200); expect(retry.body).toEqual(first.body);
+  const retry = await request(app)
+    .post(path)
+    .set(await signed(body))
+    .send(body);
+  expect(retry.status).toBe(200);
+  expect(retry.body).toEqual(first.body);
 });
-it('rejects tampering and rolls back nonce when admission fails', async () => {
-  const body=JSON.stringify(payload(2)); const headers=await signed(body);
-  expect((await request(app).post(path).set(headers).send(body+' ')).status).toBe(401);
+it("rejects tampering and rolls back nonce when admission fails", async () => {
+  const body = JSON.stringify(payload(2));
+  const headers = await signed(body);
+  expect(
+    (
+      await request(app)
+        .post(path)
+        .set(headers)
+        .send(body + " ")
+    ).status,
+  ).toBe(401);
   expect((await request(app).post(path).set(headers).send(body)).status).toBe(409);
-  expect((await pool.query('SELECT * FROM internal_request_nonces')).rowCount).toBe(0);
+  expect((await pool.query("SELECT * FROM internal_request_nonces")).rowCount).toBe(0);
 });

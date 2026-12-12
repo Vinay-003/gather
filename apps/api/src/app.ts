@@ -16,6 +16,11 @@ import { AuthRepository } from "./modules/auth/repository.js";
 import { EventsRepository } from "./modules/events/repository.js";
 import { BookingsRepository } from "./modules/bookings/repository.js";
 import { createOpenApi, mountSwagger } from "./openapi.js";
+import { verifyInternalRequest } from "@gather/contracts";
+import { withTransaction } from "./infrastructure/db/pool.js";
+import { claimInternalNonce } from "./infrastructure/db/internal-nonce.js";
+import { admitBookingRequestInTransaction } from "./modules/booking-queue/admission-repository.js";
+import { AppError } from "./shared/errors.js";
 
 export interface AppDeps {
   config: Config;
@@ -46,6 +51,54 @@ export function createApp(deps: AppDeps): Express {
     res.setHeader("x-request-id", req.requestId);
     next();
   });
+  app.post(
+    "/internal/booking-requests/admit",
+    express.raw({ type: "application/json", limit: "32kb", inflate: false }),
+    asyncHandler(async (req, res) => {
+      if (!config.highDemandBookingEnabled || !config.internalAdmissionKeys.length) throw AppError.notFound();
+      if (
+        !req.is("application/json") ||
+        !Buffer.isBuffer(req.body) ||
+        req.originalUrl !== "/internal/booking-requests/admit"
+      )
+        throw AppError.unauthorized();
+      const verified = await verifyInternalRequest(
+        {
+          sender: "edge",
+          recipient: "api",
+          method: "POST",
+          path: "/internal/booking-requests/admit",
+          body: req.body,
+        },
+        {
+          keyId: req.header("x-gather-key-id") ?? "",
+          timestamp: req.header("x-gather-timestamp") ?? "",
+          nonce: req.header("x-gather-nonce") ?? "",
+          signature: req.header("x-gather-signature") ?? "",
+        },
+        { keys: config.internalAdmissionKeys, now: Math.floor(Date.now() / 1000) },
+      );
+      if (!verified) throw AppError.unauthorized();
+      let body: unknown;
+      try {
+        body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(req.body));
+      } catch {
+        throw AppError.validation("Invalid JSON");
+      }
+      const outcome = await withTransaction(pool, async (client) => {
+        if (
+          !(await claimInternalNonce(client, {
+            sender: "edge",
+            nonce: verified.nonce,
+            timestamp: verified.timestamp,
+          }))
+        )
+          throw AppError.unauthorized();
+        return admitBookingRequestInTransaction(client, body as never);
+      });
+      res.status(200).json(outcome);
+    }),
+  );
   app.use(express.json({ limit: "32kb" }));
 
   app.get("/health/live", (_req, res) => {
