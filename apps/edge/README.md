@@ -45,7 +45,9 @@ sale in local PostgreSQL. The Worker reads the current sale through the
 authenticated Express API and sends the verified user and sale generation
 to the corresponding SQLite Durable Object. It returns a waiting entry
 only after the Object persists it. Admission and booking execution are
-separate phases.
+separate phases. The existing Express booking endpoint still permits direct
+booking regardless of a sale's mode. Do not enable this flow in production
+until the origin enforces queued mode and the complete execution path is ready.
 
 For new joins outside local development, enable Turnstile with
 `TURNSTILE_ENABLED=true` and provide the secret, expected hostname, and
@@ -62,8 +64,10 @@ snapshot can become stale before an entry is persisted. Status only reads
 the current generation. Add authenticated older-generation recovery before
 replacing a generation with unresolved entries.
 
-Before high-volume testing, adopt slower adaptive polling and account for
-both the forced origin authorization and the Durable Object status read.
+The current response recommends polling every 15 seconds near the admission
+cursor and 30 seconds farther away. Before high-volume testing, add client
+jitter and account for both the origin authorization and Durable Object read;
+these suggestions do not enforce a global load limit.
 Siteverify protects new joins, and retries reuse a verification identifier.
 Cloudflare documents eventually consistent token reuse detection. Strict
 binding of a challenge to a single authenticated intent requires a
