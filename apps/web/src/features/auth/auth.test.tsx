@@ -39,14 +39,18 @@ const customer = {
 const admin = { ...customer, role: "ADMIN" as const };
 
 describe("login form", () => {
-  it("shows validation errors for empty fields", async () => {
+  it("associates validation errors with the invalid login fields", async () => {
     render(
       <MemoryRouter>
         <LoginPage />
       </MemoryRouter>,
     );
+    const email = screen.getByLabelText("Email");
+    expect(email).not.toHaveAttribute("aria-invalid");
     await userEvent.click(screen.getByRole("button", { name: /sign in/i }));
-    expect(await screen.findByText(/valid email/i)).toBeInTheDocument();
+    const error = await screen.findByText(/valid email/i);
+    expect(email).toHaveAttribute("aria-invalid", "true");
+    expect(email).toHaveAccessibleDescription(error.textContent ?? "");
   });
 
   it("submits credentials and calls the API", async () => {
@@ -79,7 +83,11 @@ describe("register form", () => {
     await userEvent.type(screen.getByLabelText("Email"), "a@example.com");
     await userEvent.type(screen.getByLabelText("Password"), "short");
     await userEvent.click(screen.getByRole("button", { name: /create/i }));
-    expect(await screen.findByText(/12/i)).toBeInTheDocument();
+    const error = await screen.findByText(/12/i);
+    const password = screen.getByLabelText("Password");
+    expect(password).toHaveAttribute("aria-invalid", "true");
+    expect(password).toHaveAccessibleDescription(error.textContent ?? "");
+    expect(screen.getByLabelText("Email")).not.toHaveAttribute("aria-invalid");
     expect(vi.mocked(api.api.register)).not.toHaveBeenCalled();
   });
 });

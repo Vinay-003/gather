@@ -140,7 +140,7 @@ test("admin can edit booked-event metadata, preserve the exact schedule, and del
 }, info) => {
   const event = await createEvent(request, 5);
   const headers = { Authorization: `Bearer ${event.token}` };
-  const booking = await request.post(`${api}/api/events/${event.id}/book`, { headers, data: { tickets: 2 } });
+  const booking = await request.post(`${api}/api/events/${event.id}/book`, { headers, data: { tickets: 5 } });
   expect(booking.status()).toBe(201);
   await page.goto("/login");
   await page.getByLabel("Email", { exact: true }).fill("e2e-admin@gather.test");
@@ -162,7 +162,7 @@ test("admin can edit booked-event metadata, preserve the exact schedule, and del
   await page.getByRole("button", { name: "Save changes" }).click();
   const saved = await updated;
   expect(saved.status()).toBe(200);
-  expect((await saved.json()).startsAt).toBe(event.startsAt);
+  expect(await saved.json()).toMatchObject({ startsAt: event.startsAt, availableSeats: 0 });
   await expect(page).toHaveURL(/\/admin\/events$/);
   row = await findAdminRow(page, event.name);
   await expect(row.getByText("₹149.75")).toBeVisible();
@@ -331,6 +331,11 @@ test("search filters combine, pagination resets, and the sold-out action remains
   await expect(page.getByText("14 upcoming events")).toBeVisible();
   await page.getByLabel(/max price/i).fill("33.44");
   await page.getByLabel(/min price/i).fill("0");
+  await expect(page.getByLabel(/max price/i)).toHaveValue("33.44");
+  await expect(page.getByLabel(/min price/i)).toHaveValue("0");
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("maxPrice") === "33.44" && url.searchParams.get("minPrice") === "0",
+  );
   await expect(page.getByText("No events match those filters")).toBeVisible();
   await page.getByRole("button", { name: "Clear all filters" }).first().click();
 

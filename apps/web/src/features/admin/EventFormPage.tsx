@@ -5,8 +5,9 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import {
+  createEventSchema,
   EVENT_CATEGORIES,
-  priceStringSchema,
+  ticketPriceSchema,
   type CreateEventInput,
   type EventCategory,
 } from "@gather/contracts";
@@ -21,9 +22,12 @@ const formSchema = z.object({
   venue: z.string().trim().min(1, "Venue is required").max(160),
   category: z.enum(EVENT_CATEGORIES),
   startsAtLocal: z.string().min(1, "Date and time are required"),
-  ticketPrice: priceStringSchema,
+  ticketPrice: ticketPriceSchema,
   availableSeats: z.number().int().min(0).max(1_000_000),
   description: z.string().max(1000).optional(),
+});
+const createFormSchema = formSchema.extend({
+  availableSeats: createEventSchema.shape.availableSeats,
 });
 type FormValues = z.infer<typeof formSchema>;
 
@@ -44,7 +48,7 @@ export function EventFormPage({ mode }: { mode: "new" | "edit" }) {
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
+    resolver: zodResolver(mode === "new" ? createFormSchema : formSchema),
     ...(mode === "edit" && eventQuery.data
       ? {
           values: {
@@ -139,47 +143,57 @@ export function EventFormPage({ mode }: { mode: "new" | "edit" }) {
         ) : null}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Event code" htmlFor="ev-code" error={errors.code?.message}>
-            <Input id="ev-code" placeholder="JAZZ-2026-01" {...register("code")} />
+            {(control) => <Input {...control} placeholder="JAZZ-2026-01" {...register("code")} />}
           </Field>
           <Field label="Category" htmlFor="ev-category" error={errors.category?.message}>
-            <select
-              id="ev-category"
-              className="min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-base"
-              {...register("category")}
-            >
-              {EVENT_CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {CATEGORY_LABELS[c]}
-                </option>
-              ))}
-            </select>
+            {(control) => (
+              <select
+                {...control}
+                className="min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-base"
+                {...register("category")}
+              >
+                {EVENT_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {CATEGORY_LABELS[c]}
+                  </option>
+                ))}
+              </select>
+            )}
           </Field>
         </div>
         <Field label="Event name" htmlFor="ev-name" error={errors.name?.message}>
-          <Input id="ev-name" placeholder="Monsoon Jazz Night" {...register("name")} />
+          {(control) => <Input {...control} placeholder="Monsoon Jazz Night" {...register("name")} />}
         </Field>
         <Field label="Venue" htmlFor="ev-venue" error={errors.venue?.message}>
-          <Input id="ev-venue" placeholder="Riverfront Stage, Ahmedabad" {...register("venue")} />
+          {(control) => (
+            <Input {...control} placeholder="Riverfront Stage, Ahmedabad" {...register("venue")} />
+          )}
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Starts at (IST)" htmlFor="ev-starts" error={errors.startsAtLocal?.message}>
-            <Input id="ev-starts" type="datetime-local" {...register("startsAtLocal")} />
+            {(control) => <Input {...control} type="datetime-local" {...register("startsAtLocal")} />}
           </Field>
           <Field label="Ticket price (₹)" htmlFor="ev-price" error={errors.ticketPrice?.message}>
-            <Input id="ev-price" inputMode="decimal" placeholder="499.00" {...register("ticketPrice")} />
+            {(control) => (
+              <Input {...control} inputMode="decimal" placeholder="499.00" {...register("ticketPrice")} />
+            )}
           </Field>
         </div>
         {mode === "new" ? (
-          <Field label="Available seats" htmlFor="ev-seats" error={errors.availableSeats?.message}>
-            <Input
-              id="ev-seats"
-              type="number"
-              min={0}
-              {...register("availableSeats", { valueAsNumber: true })}
-            />
-            <p className="text-xs text-muted">
-              Initial capacity equals available seats; use “Add seats” later to grow it.
-            </p>
+          <Field
+            label="Available seats"
+            htmlFor="ev-seats"
+            error={errors.availableSeats?.message}
+            description="Initial capacity equals available seats; use “Add seats” later to grow it."
+          >
+            {(control) => (
+              <Input
+                {...control}
+                type="number"
+                min={1}
+                {...register("availableSeats", { valueAsNumber: true })}
+              />
+            )}
           </Field>
         ) : (
           <p className="text-sm text-muted">
@@ -188,13 +202,15 @@ export function EventFormPage({ mode }: { mode: "new" | "edit" }) {
           </p>
         )}
         <Field label="Description (optional)" htmlFor="ev-desc" error={errors.description?.message}>
-          <textarea
-            id="ev-desc"
-            rows={4}
-            className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-base focus:border-pine"
-            placeholder="What should attendees expect?"
-            {...register("description")}
-          />
+          {(control) => (
+            <textarea
+              {...control}
+              rows={4}
+              className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-base focus:border-pine"
+              placeholder="What should attendees expect?"
+              {...register("description")}
+            />
+          )}
         </Field>
         <div className="flex gap-2 pt-1">
           <Button type="submit" className="flex-1" disabled={isSubmitting}>

@@ -69,7 +69,11 @@ const eventInput = {
     venue: { type: "string" },
     category: { type: "string", enum: ["CONCERT", "CONFERENCE", "SPORTS", "THEATRE", "OTHER"] },
     startsAt: { type: "string", format: "date-time", description: "Must include a timezone offset" },
-    ticketPrice: { type: "string", example: "499.00" },
+    ticketPrice: {
+      type: "string",
+      description: "Decimal rupees from 0 through 1000000.00, with up to two fractional digits",
+      example: "499.00",
+    },
     description: { type: "string" },
   },
 };
@@ -214,7 +218,10 @@ export function createOpenApi(config: Config) {
                 schema: {
                   ...eventInput,
                   required: [...eventInput.required, "availableSeats"],
-                  properties: { ...eventInput.properties, availableSeats: { type: "integer", minimum: 0 } },
+                  properties: {
+                    ...eventInput.properties,
+                    availableSeats: { type: "integer", minimum: 1, maximum: 1_000_000 },
+                  },
                 },
               },
             },

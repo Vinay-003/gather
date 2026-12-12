@@ -83,8 +83,16 @@ test("admin journey: sign in, create event via form, add seats", async ({ page }
   const future = new Date(Date.now() + 30 * 60_000);
   const local = isoToLocalInput(future.toISOString());
   await page.getByLabel(/starts at/i).fill(local);
-  await page.getByLabel(/ticket price/i).fill("250.00");
-  await page.getByLabel("Available seats").fill("10");
+  const price = page.getByLabel(/ticket price/i);
+  await price.fill("1000000.01");
+  const seats = page.getByLabel("Available seats");
+  await seats.fill("0");
+  await page.getByRole("button", { name: "Create event" }).click();
+  await expect(price).toHaveAccessibleDescription("Ticket price cannot exceed ₹1,000,000.00");
+  await expect(seats).toHaveAttribute("aria-invalid", "true");
+  await expect(seats).toHaveAccessibleDescription(/Enter at least one initial seat.*Initial capacity/);
+  await price.fill("250.00");
+  await seats.fill("10");
   await page.getByRole("button", { name: "Create event" }).click();
   await expect(page).toHaveURL(/\/admin\/events$/);
   const row = await findAdminRow(page, code);

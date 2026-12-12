@@ -56,40 +56,46 @@ export function RegisterPage() {
           </p>
         ) : null}
         <Field label="Display name" htmlFor="reg-name" error={errors.displayName?.message}>
-          <Input id="reg-name" autoComplete="name" placeholder="Asha Rao" {...register("displayName")} />
+          {(control) => (
+            <Input {...control} autoComplete="name" placeholder="Asha Rao" {...register("displayName")} />
+          )}
         </Field>
         <Field label="Email" htmlFor="reg-email" error={errors.email?.message}>
-          <Input
-            id="reg-email"
-            type="email"
-            autoComplete="email"
-            placeholder="you@example.com"
-            {...register("email")}
-          />
+          {(control) => (
+            <Input
+              {...control}
+              type="email"
+              autoComplete="email"
+              placeholder="you@example.com"
+              {...register("email")}
+            />
+          )}
         </Field>
         <Field label="Password" htmlFor="reg-password" error={errors.password?.message}>
-          <div className="relative">
-            <Input
-              id="reg-password"
-              type={showPassword ? "text" : "password"}
-              autoComplete="new-password"
-              placeholder="At least 12 characters"
-              {...register("password")}
-            />
-            <button
-              type="button"
-              aria-label={showPassword ? "Hide password" : "Show password"}
-              aria-pressed={showPassword}
-              onClick={() => setShowPassword((v) => !v)}
-              className="absolute right-1 top-1/2 min-h-11 min-w-11 -translate-y-1/2 rounded-lg p-2 text-muted hover:text-ink"
-            >
-              {showPassword ? (
-                <EyeOff className="h-5 w-5" aria-hidden />
-              ) : (
-                <Eye className="h-5 w-5" aria-hidden />
-              )}
-            </button>
-          </div>
+          {(control) => (
+            <div className="relative">
+              <Input
+                {...control}
+                type={showPassword ? "text" : "password"}
+                autoComplete="new-password"
+                placeholder="At least 12 characters"
+                {...register("password")}
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-1 top-1/2 min-h-11 min-w-11 -translate-y-1/2 rounded-lg p-2 text-muted hover:text-ink"
+              >
+                {showPassword ? (
+                  <EyeOff className="h-5 w-5" aria-hidden />
+                ) : (
+                  <Eye className="h-5 w-5" aria-hidden />
+                )}
+              </button>
+            </div>
+          )}
         </Field>
         <Button type="submit" className="w-full" disabled={isSubmitting}>
           {isSubmitting ? "Creating account…" : "Create account"}

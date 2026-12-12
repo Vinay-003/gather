@@ -50,6 +50,11 @@ export const priceStringSchema = z
   .string()
   .regex(/^\d{1,7}(\.\d{1,2})?$/, "Price must be a decimal string with at most 2 fractional digits");
 
+export const ticketPriceSchema = priceStringSchema.refine((value) => {
+  const [rupees, paise = ""] = value.split(".");
+  return Number(rupees) * 100 + Number(paise.padEnd(2, "0")) <= 100_000_000;
+}, "Ticket price cannot exceed ₹1,000,000.00");
+
 export const eventInputSchema = z
   .object({
     code: z
@@ -66,13 +71,13 @@ export const eventInputSchema = z
     venue: z.string().trim().min(1).max(160),
     category: z.enum(EVENT_CATEGORIES),
     startsAt: z.string().datetime({ offset: true }),
-    ticketPrice: priceStringSchema,
+    ticketPrice: ticketPriceSchema,
     description: z.string().max(1000).optional(),
   })
   .strict();
 
 export const createEventSchema = eventInputSchema.extend({
-  availableSeats: z.number().int().min(0).max(1_000_000),
+  availableSeats: z.number().int().min(1, "Enter at least one initial seat").max(1_000_000),
 });
 export type CreateEventInput = z.infer<typeof createEventSchema>;
 
