@@ -48,22 +48,37 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
 export function Field({
   label,
   error,
+  description,
   children,
   htmlFor,
 }: {
   label: string;
   error?: string | undefined;
-  children: ReactNode;
-  htmlFor?: string | undefined;
+  description?: string;
+  children: (props: { id: string; "aria-invalid"?: true; "aria-describedby"?: string }) => ReactNode;
+  htmlFor: string;
 }) {
+  const errorId = error ? `${htmlFor}-error` : undefined;
+  const descriptionId = description ? `${htmlFor}-description` : undefined;
+  const describedBy = [errorId, descriptionId].filter(Boolean).join(" ");
+
   return (
     <div className="space-y-1.5">
       <label htmlFor={htmlFor} className="block text-sm font-semibold text-ink">
         {label}
       </label>
-      {children}
-      {error ? (
-        <p role="alert" className="text-sm font-medium text-danger">
+      {children({
+        id: htmlFor,
+        ...(errorId ? { "aria-invalid": true } : {}),
+        ...(describedBy ? { "aria-describedby": describedBy } : {}),
+      })}
+      {descriptionId ? (
+        <p id={descriptionId} className="text-xs text-muted">
+          {description}
+        </p>
+      ) : null}
+      {errorId ? (
+        <p id={errorId} role="alert" className="text-sm font-medium text-danger">
           {error}
         </p>
       ) : null}

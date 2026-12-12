@@ -95,6 +95,22 @@ corepack pnpm --filter @gather/api run dev    # http://localhost:4000
 corepack pnpm --filter @gather/web run dev    # http://localhost:5173
 ```
 
+### Repair a legacy demo catalogue
+
+The original demo seed set aside seats for `DERBY-2026-02` and `HAMLET-2026`
+without recording the corresponding reservations. An operator can repair those
+fixtures after confirming `DATABASE_URL` points to the intended database:
+
+```sh
+corepack pnpm --filter @gather/api run db:seed --repair-legacy-demo-ledger
+```
+
+This mode runs without migrations or catalogue seeding. It locks the matching
+event rows and inserts synthetic reservations only when the event metadata and
+missing seat count match the original fixtures. Available seats and customer
+bookings are preserved. An unexpected fixture is listed as skipped. A database
+error rolls back the whole repair, and another run skips already balanced rows.
+
 Notes:
 
 - There is no public admin signup. Admins are provisioned only by the

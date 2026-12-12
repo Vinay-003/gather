@@ -267,13 +267,15 @@ function AddSeatsDialog({
         }}
       >
         <Field label="Seats to add" htmlFor="add-seats-count" error={error ?? undefined}>
-          <Input
-            id="add-seats-count"
-            type="number"
-            min={1}
-            value={seats}
-            onChange={(e) => setSeats(e.target.value)}
-          />
+          {(control) => (
+            <Input
+              {...control}
+              type="number"
+              min={1}
+              value={seats}
+              onChange={(e) => setSeats(e.target.value)}
+            />
+          )}
         </Field>
         <div className="flex gap-2">
           <Button variant="outline" className="flex-1" onClick={onClose}>

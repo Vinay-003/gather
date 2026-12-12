@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
@@ -35,9 +35,11 @@ export function DiscoverPage() {
   const [searchText, setSearchText] = useState(q);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestSetParams = useRef(setParams);
-  useEffect(() => {
+  const latestParams = useRef(params);
+  useLayoutEffect(() => {
     latestSetParams.current = setParams;
-  }, [setParams]);
+    latestParams.current = params;
+  }, [params, setParams]);
   useEffect(() => {
     if (searchTimer.current === null) setSearchText(q);
   }, [q]);
@@ -48,18 +50,19 @@ export function DiscoverPage() {
     [],
   );
 
+  const replaceParams = (next: URLSearchParams) => {
+    // A second input event can arrive before React Router renders the first update.
+    latestParams.current = next;
+    latestSetParams.current(next, { replace: true });
+  };
+
   const update = (patch: Record<string, string>) => {
-    latestSetParams.current(
-      (current) => {
-        const next = new URLSearchParams(current);
-        for (const [key, value] of Object.entries(patch)) {
-          if (!value || (key === "page" && value === "1")) next.delete(key);
-          else next.set(key, value);
-        }
-        return next;
-      },
-      { replace: true },
-    );
+    const next = new URLSearchParams(latestParams.current);
+    for (const [key, value] of Object.entries(patch)) {
+      if (!value || (key === "page" && value === "1")) next.delete(key);
+      else next.set(key, value);
+    }
+    replaceParams(next);
   };
 
   const changeSearch = (value: string) => {
@@ -98,7 +101,7 @@ export function DiscoverPage() {
     if (searchTimer.current !== null) clearTimeout(searchTimer.current);
     searchTimer.current = null;
     setSearchText("");
-    setParams({}, { replace: true });
+    replaceParams(new URLSearchParams());
   };
 
   return (
