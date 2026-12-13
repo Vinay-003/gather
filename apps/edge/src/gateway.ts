@@ -597,7 +597,9 @@ export function createGateway({
         const result = queueResultNotificationSchema.safeParse(raw);
         if (
           !result.success ||
-          (result.data.type !== "BOOKING_CONFIRMED" && result.data.type !== "BOOKING_REJECTED")
+          (result.data.type !== "BOOKING_CONFIRMED" &&
+            result.data.type !== "BOOKING_REJECTED" &&
+            result.data.type !== "INVENTORY_CHANGED")
         )
           throw new GatewayError(400, "VALIDATION_ERROR", "Invalid result");
         const room = settings.WAITING_ROOM.getByName(
