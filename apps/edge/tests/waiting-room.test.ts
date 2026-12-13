@@ -38,6 +38,49 @@ function setup(eventId = crypto.randomUUID(), saleGeneration = crypto.randomUUID
 }
 
 describe("SQLite waiting room", () => {
+  it("reconciles a missed terminal result through the authoritative backend", async () => {
+    const { stub, input, sale } = setup();
+    const user = input();
+    const joined = await stub.join(user, sale);
+    const prepared = await stub.prepareAdmission(sale, { backendHealthy: true, inventoryAvailable: true });
+    if (joined.kind !== "entry" || prepared.kind !== "prepared") throw new Error("missing entry");
+    const bookingRequestId = crypto.randomUUID();
+    await stub.acknowledgeAdmission({
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      admissionId: prepared.admission.admissionId,
+      bookingRequestId,
+    });
+    const notification = {
+      id: crypto.randomUUID(),
+      type: "BOOKING_CONFIRMED",
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      admissionId: prepared.admission.admissionId,
+      entryId: joined.entry.entryId,
+      bookingRequestId,
+      bookingId: crypto.randomUUID(),
+    };
+    await runInDurableObject(stub, async (instance) => {
+      await instance.reconcilePending(
+        sale.eventId,
+        sale.saleGeneration,
+        "https://api.example.test",
+        { id: "edge1", secret: new Uint8Array(32).fill(4) },
+        async () =>
+          Response.json({
+            admissionId: notification.admissionId,
+            bookingRequestId,
+            status: "CONFIRMED",
+            result: notification,
+          }),
+      );
+    });
+    expect(await stub.getEntry(user)).toMatchObject({
+      status: "CONFIRMED",
+      bookingId: notification.bookingId,
+    });
+  });
   it("durably deduplicates inventory notifications and never rolls the version backward", async () => {
     const { stub, getStub, sale } = setup();
     const now = Math.floor(Date.now() / 1000);
