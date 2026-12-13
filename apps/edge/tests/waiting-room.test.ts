@@ -38,6 +38,15 @@ function setup(eventId = crypto.randomUUID(), saleGeneration = crypto.randomUUID
 }
 
 describe("SQLite waiting room", () => {
+  it("does not terminally reject a waiting entry from an unconfirmed sold-out notification", async () => {
+    const { stub, input, sale } = setup();
+    const user = input();
+    await stub.join(user, sale);
+    await stub.receiveResult({ id: crypto.randomUUID(), eventId: sale.eventId, saleGeneration: sale.saleGeneration,
+      type: "INVENTORY_CHANGED", version: 1, availableSeats: 0, soldOutCutoffSequence: 0 },
+      crypto.randomUUID(), Math.floor(Date.now() / 1000));
+    expect(await stub.getEntry(user)).toMatchObject({ status: "WAITING" });
+  });
   it("reconciles a missed terminal result through the authoritative backend", async () => {
     const { stub, input, sale } = setup();
     const user = input();
