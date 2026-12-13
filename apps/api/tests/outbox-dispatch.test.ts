@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, expect, it } from "vitest";
 import { makePool, resetDb } from "./helpers.js";
-import { claimOutbox, markOutboxDelivered, retryOutbox } from "../src/modules/booking-queue/outbox.js";
+import {
+  claimOutbox,
+  markOutboxDelivered,
+  retryOutbox,
+  deliverOutbox,
+} from "../src/modules/booking-queue/outbox.js";
+import { verifyInternalRequest } from "@gather/contracts";
 
 const pool = makePool(8);
 const event = randomUUID(),
@@ -47,4 +53,47 @@ it("keeps failed messages durable and delays retries", async () => {
   expect(await claimOutbox(pool, "b", 30)).toBeNull();
   await pool.query("UPDATE booking_outbox SET next_attempt_at=now()-interval '1 second' WHERE id=$1", [id]);
   expect((await claimOutbox(pool, "b", 30))?.id).toBe(id);
+});
+
+it("signs the stable payload and acknowledges only the matching delivery", async () => {
+  const claim = await claimOutbox(pool, "sender", 30);
+  if (!claim) throw new Error("missing claim");
+  const key = { id: "api1", secret: new Uint8Array(32).fill(7) };
+  const send = async (request: Request) => {
+    const body = new Uint8Array(await request.arrayBuffer());
+    expect(
+      await verifyInternalRequest(
+        { sender: "api", recipient: "edge", method: "POST", path: "/internal/queue/results", body },
+        {
+          keyId: request.headers.get("x-gather-key-id")!,
+          timestamp: request.headers.get("x-gather-timestamp")!,
+          nonce: request.headers.get("x-gather-nonce")!,
+          signature: request.headers.get("x-gather-signature")!,
+        },
+        { keys: [key], now: Math.floor(Date.now() / 1000) },
+      ),
+    ).not.toBeNull();
+    expect(JSON.parse(new TextDecoder().decode(body)).id).toBe(id);
+    return Response.json({ id });
+  };
+  expect(await deliverOutbox(pool, claim, { origin: "https://edge.example", key, send })).toBe("delivered");
+  expect(
+    (await pool.query("SELECT delivered_at FROM booking_outbox WHERE id=$1", [id])).rows[0].delivered_at,
+  ).not.toBeNull();
+});
+
+it("retains messages on malformed acknowledgments and transport failures", async () => {
+  const claim = await claimOutbox(pool, "sender", 30);
+  if (!claim) throw new Error("missing claim");
+  const key = { id: "api1", secret: new Uint8Array(32).fill(7) };
+  expect(
+    await deliverOutbox(pool, claim, {
+      origin: "https://edge.example",
+      key,
+      send: async () => Response.json({ id: randomUUID() }),
+    }),
+  ).toBe("retry");
+  expect(
+    (await pool.query("SELECT delivered_at FROM booking_outbox WHERE id=$1", [id])).rows[0].delivered_at,
+  ).toBeNull();
 });
