@@ -1,6 +1,9 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { makePool, resetDb } from "./helpers.js";
-import { runNonceCleanupCycle, startNonceCleanupWorker } from "../src/modules/booking-queue/nonce-cleanup-worker.js";
+import {
+  runNonceCleanupCycle,
+  startNonceCleanupWorker,
+} from "../src/modules/booking-queue/nonce-cleanup-worker.js";
 import type { Pool } from "../src/infrastructure/db/pool.js";
 
 let pool: Pool;
@@ -24,7 +27,9 @@ it("prunes at most one bounded batch of expired nonces and preserves live entrie
     ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
   );
   expect(await runNonceCleanupCycle(pool)).toBe(100);
-  expect((await pool.query("SELECT count(*)::int AS count FROM internal_request_nonces")).rows[0].count).toBe(51);
+  expect((await pool.query("SELECT count(*)::int AS count FROM internal_request_nonces")).rows[0].count).toBe(
+    51,
+  );
 });
 
 it("does not schedule cleanup when disabled and waits for active work on stop", async () => {
