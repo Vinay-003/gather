@@ -84,5 +84,6 @@ it("recovers a crashed worker across processes without skipping FIFO or oversell
     "SELECT capacity,available_seats,(SELECT count(*)::int FROM bookings WHERE event_id=$1 AND status='CONFIRMED') AS confirmed,(SELECT count(*)::int FROM booking_outbox WHERE event_id=$1) AS outbox FROM events WHERE id=$1",
     [eventId],
   );
-  expect(invariant.rows[0]).toMatchObject({ capacity: 2, available_seats: 0, confirmed: 2, outbox: 3 });
+  // Two confirmations, one rejection, and the sold-out cutoff signal.
+  expect(invariant.rows[0]).toMatchObject({ capacity: 2, available_seats: 0, confirmed: 2, outbox: 4 });
 }, 30_000);

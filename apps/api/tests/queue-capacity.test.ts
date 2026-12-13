@@ -60,12 +60,14 @@ it("executes a 300-seat concurrent sale without overselling or breaking FIFO", a
      FROM events e WHERE e.id=$1`,
     [eventId],
   );
+  // 300 booking results plus the single sold-out cutoff inventory signal
+  // recorded in the transaction that drained the last seat.
   expect(result.rows[0]).toMatchObject({
     available_seats: 0,
     capacity: 300,
     bookings: 300,
     confirmed: 300,
-    outbox: 300,
+    outbox: 301,
     distinct_sequences: 300,
   });
   expect(result.rows[0]!.available_seats + result.rows[0]!.bookings).toBe(result.rows[0]!.capacity);

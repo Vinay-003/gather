@@ -187,6 +187,39 @@ it("rejects the unsupported randomized policy and invalid queued windows", async
   ).toBe(404);
 });
 
+it("opens a future sale into the waiting room and reports empty metrics without a sale", async () => {
+  const admin = await makeUser("ADMIN", "sale-future@example.test");
+  const empty = await request(app).get(`/api/admin/events/${eventId}/queue-metrics`).set(admin);
+  expect(empty.body).toMatchObject({
+    saleGeneration: null,
+    saleStatus: null,
+    requests: { pending: 0, confirmed: 0 },
+    transitionId: null,
+  });
+
+  const created = await request(app)
+    .put(`/api/admin/events/${eventId}/sale`)
+    .set(admin)
+    .send(
+      saleBody({
+        waitingRoomOpensAt: new Date(Date.now() - 900_000).toISOString(),
+        saleOpensAt: new Date(Date.now() + 900_000).toISOString(),
+        saleClosesAt: new Date(Date.now() + 7_200_000).toISOString(),
+      }),
+    );
+  const generation = created.body.saleGeneration as string;
+  const opened = await request(app)
+    .post(`/api/admin/events/${eventId}/sale/open`)
+    .set(admin)
+    .send({ saleGeneration: generation });
+  expect(opened.body).toMatchObject({ saleStatus: "WAITING_ROOM_OPEN" });
+  const closed = await request(app)
+    .post(`/api/admin/events/${eventId}/sale/close`)
+    .set(admin)
+    .send({ saleGeneration: generation });
+  expect(closed.body).toMatchObject({ saleStatus: "CLOSED" });
+});
+
 it("reports per-sale queue metrics derived from PostgreSQL execution state", async () => {
   const admin = await makeUser("ADMIN", "sale-metrics@example.test");
   const created = await request(app).put(`/api/admin/events/${eventId}/sale`).set(admin).send(saleBody());
