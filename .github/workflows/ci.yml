@@ -51,12 +51,20 @@ jobs:
         run: pnpm -r run build
       - name: API tests with coverage
         run: pnpm --filter @gather/api exec vitest run --coverage
+      - name: Shared contract tests
+        run: pnpm --filter @gather/contracts test
+      - name: Edge Worker and Durable Object tests
+        run: pnpm --filter @gather/edge test
       - name: Web component tests
         run: pnpm --filter @gather/web test
       - name: Install Playwright chromium
         run: pnpm --filter @gather/web exec playwright install --with-deps chromium
       - name: Playwright E2E (real API + PostgreSQL)
         run: pnpm --filter @gather/web exec playwright test
+        env:
+          CI: "true"
+      - name: Queued waiting room E2E (Wrangler + PostgreSQL)
+        run: pnpm --filter @gather/web exec playwright test --config playwright.queued.config.ts
         env:
           CI: "true"
       - name: Upload coverage

@@ -27,7 +27,39 @@ it("loads runtime environment values and normalizes the list of allowed origins"
     corsOrigins: ["https://gather.example.test", "https://review.example.test"],
     dbPoolMax: 8,
     logLevel: "warn",
+    highDemandBookingEnabled: false,
+    bookingWorkerEnabled: false,
+    outboxDispatcherEnabled: false,
+    turnstileEnabled: false,
+    nonceCleanupEnabled: false,
+    internalAdmissionKeys: [],
   });
+});
+
+it("parses high-demand feature flags explicitly and defaults them off", () => {
+  const overrides = {
+    databaseUrl: "postgresql://gather@localhost/gather_config_test",
+    jwtSecret: "local-config-fixture-secret-at-least-32",
+    corsOrigins: ["http://localhost:5173"],
+  };
+  for (const key of [
+    "HIGH_DEMAND_BOOKING_ENABLED",
+    "BOOKING_WORKER_ENABLED",
+    "OUTBOX_DISPATCHER_ENABLED",
+    "TURNSTILE_ENABLED",
+    "NONCE_CLEANUP_ENABLED",
+  ])
+    vi.stubEnv(key, "false");
+  expect(loadConfig(overrides)).toMatchObject({
+    highDemandBookingEnabled: false,
+    bookingWorkerEnabled: false,
+    outboxDispatcherEnabled: false,
+    turnstileEnabled: false,
+  });
+  vi.stubEnv("HIGH_DEMAND_BOOKING_ENABLED", "true");
+  expect(loadConfig(overrides).highDemandBookingEnabled).toBe(true);
+  vi.stubEnv("BOOKING_WORKER_ENABLED", "yes");
+  expect(() => loadConfig(overrides)).toThrow(/BOOKING_WORKER_ENABLED/);
 });
 
 it("rejects incomplete startup configuration without including credential values in the error", () => {

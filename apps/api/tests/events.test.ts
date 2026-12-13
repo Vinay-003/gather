@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
+import { randomUUID } from "node:crypto";
 import { makeApp, makePool, resetDb } from "./helpers.js";
 import type { Pool } from "../src/infrastructure/db/pool.js";
 
@@ -54,7 +55,66 @@ function eventBody(overrides: Record<string, unknown> = {}) {
   };
 }
 
+it("exposes only the current sale configuration to authenticated existing users", async () => {
+  const token = await adminToken();
+  const auth = { Authorization: `Bearer ${token}` };
+  const created = await request(app).post("/api/events").set(auth).send(eventBody());
+  const id = created.body.id;
+  expect((await request(app).get(`/api/events/${id}/sale`)).status).toBe(401);
+  expect((await request(app).get(`/api/events/${id}/sale`).set(auth)).status).toBe(404);
+  const generation = (
+    await pool.query(
+      `INSERT INTO event_sales(event_id,booking_mode,sale_opens_at,sale_closes_at)
+     VALUES($1,'QUEUED',now()+interval '1 hour',now()+interval '2 hours') RETURNING sale_generation`,
+      [id],
+    )
+  ).rows[0].sale_generation;
+  const sale = await request(app).get(`/api/events/${id}/sale`).set(auth);
+  expect(sale.status).toBe(200);
+  expect(sale.body).toMatchObject({ eventId: id, saleGeneration: generation, bookingMode: "QUEUED" });
+  await pool.query("UPDATE event_sales SET is_current = false WHERE event_id = $1", [id]);
+  expect((await request(app).get(`/api/events/${id}/sale`).set(auth)).status).toBe(404);
+  const replacement = await pool.query(
+    "INSERT INTO event_sales(event_id) VALUES ($1) RETURNING sale_generation",
+    [id],
+  );
+  const current = await request(app).get(`/api/events/${id}/sale`).set(auth);
+  expect(current.body.saleGeneration).toBe(replacement.rows[0].sale_generation);
+  await pool.query("UPDATE events SET deleted_at = now() WHERE id = $1", [id]);
+  expect((await request(app).get(`/api/events/${id}/sale`).set(auth)).status).toBe(404);
+  await pool.query("DELETE FROM users WHERE email='admin@example.com'");
+  expect((await request(app).get(`/api/events/${id}/sale`).set(auth)).status).toBe(401);
+});
+
 describe("POST /api/events", () => {
+  it("allows only an admin to pause a sale for a generation transition", async () => {
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}` };
+    const created = await request(app).post("/api/events").set(auth).send(eventBody());
+    const eventId = created.body.id as string;
+    const generation = (
+      await pool.query(
+        "INSERT INTO event_sales(event_id,booking_mode,sale_status,sale_opens_at,sale_closes_at) VALUES($1,'QUEUED','SALE_OPEN',now(),now()+interval '1 hour') RETURNING sale_generation",
+        [eventId],
+      )
+    ).rows[0].sale_generation as string;
+    const transitionId = randomUUID();
+    const denied = await request(app)
+      .post(`/api/admin/events/${eventId}/sale-transition`)
+      .set({ Authorization: `Bearer ${await registerToken("transition-customer@example.com")}` })
+      .send({ saleGeneration: generation, transitionId });
+    expect(denied.status).toBe(403);
+    const accepted = await request(app)
+      .post(`/api/admin/events/${eventId}/sale-transition`)
+      .set(auth)
+      .send({ saleGeneration: generation, transitionId });
+    expect(accepted.status).toBe(202);
+    expect(accepted.body).toMatchObject({ eventId, saleGeneration: generation, transitionId });
+    expect(
+      (await pool.query("SELECT sale_status FROM event_sales WHERE event_id=$1", [eventId])).rows[0]
+        .sale_status,
+    ).toBe("PAUSED");
+  });
   it("rejects a price one paise above the limit and accepts the exact maximum", async () => {
     const auth = { Authorization: `Bearer ${await adminToken()}` };
     const event = eventBody({ ticketPrice: "1000000.01" });

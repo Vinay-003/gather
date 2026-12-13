@@ -5,6 +5,7 @@ import { EventsRepository, toEventDto, type EventRecord } from "./repository.js"
 import { withTransaction } from "../../infrastructure/db/pool.js";
 import { AppError, isUniqueViolation } from "../../shared/errors.js";
 import { rupeesToPaise } from "../../shared/money.js";
+import { publishInventoryChange } from "../booking-queue/inventory-signals.js";
 
 export class EventsService {
   constructor(
@@ -48,6 +49,12 @@ export class EventsService {
     const event = await this.repo.findById(id);
     if (!event || event.deletedAt) throw AppError.notFound("Event not found");
     return event;
+  }
+
+  async getCurrentSale(id: string) {
+    const sale = await this.repo.findCurrentSale(id);
+    if (!sale) throw AppError.notFound("Sale not found");
+    return sale;
   }
 
   async listUpcoming(page: number, pageSize: number) {
@@ -151,6 +158,7 @@ export class EventsService {
       this.logger.debug({ eventId: id, seats }, "adding seats");
       const updated = await this.repo.addSeats(client, id, seats);
       if (!updated) throw AppError.validation("Cannot add seats to a past event");
+      await publishInventoryChange(client, id);
       return updated;
     });
   }

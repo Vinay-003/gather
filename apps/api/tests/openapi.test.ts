@@ -19,11 +19,21 @@ describe("OpenAPI contract", () => {
         "/api/events",
         "/api/events/search",
         "/api/events/{id}",
+        "/api/events/{id}/sale",
+        "/api/events/{id}/waiting-room/join",
+        "/api/events/{id}/waiting-room/me",
+        "/api/events/{id}/waiting-room/status",
         "/api/admin/events",
+        "/api/admin/events/{id}/sale-transition",
+        "/api/admin/events/{id}/sale",
+        "/api/admin/events/{id}/sale/open",
+        "/api/admin/events/{id}/sale/close",
+        "/api/admin/events/{id}/queue-metrics",
         "/api/events/{id}/book",
         "/api/events/{id}/add-seats",
         "/api/bookings/me",
         "/api/bookings/{id}/cancel",
+        "/api/admin/operations/health",
       ]) {
         expect(paths, `missing ${p}`).toContain(p);
       }

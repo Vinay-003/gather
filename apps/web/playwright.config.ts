@@ -18,6 +18,8 @@ const apiEnv = {
 
 export default defineConfig({
   testDir: "./e2e",
+  // Queued journeys require the dedicated Wrangler and worker configuration.
+  testIgnore: ["queued-flow.spec.ts", "queued-scenarios.spec.ts", "queued-reconcile.spec.ts"],
   timeout: 90_000,
   expect: { timeout: 10_000 },
   workers: 1,

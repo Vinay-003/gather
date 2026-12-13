@@ -62,6 +62,35 @@ async function availableOf(eventId: string): Promise<number> {
 }
 
 describe("POST /api/events/:id/book", () => {
+  it("rejects new direct bookings for a queued sale but preserves prior replay", async () => {
+    const admin = await adminAuth();
+    const event = await createEvent(admin);
+    const customer = await registerToken("queued@example.com");
+    const auth = { Authorization: `Bearer ${customer}` };
+    const key = randomUUID();
+    const original = await request(app)
+      .post(`/api/events/${event.id}/book`)
+      .set(auth)
+      .set("Idempotency-Key", key)
+      .send({ tickets: 2 });
+    expect(original.status).toBe(201);
+    await pool.query(
+      `INSERT INTO event_sales(event_id, booking_mode, sale_opens_at, sale_closes_at)
+      VALUES ($1, 'QUEUED', now(), now() + interval '1 hour')`,
+      [event.id],
+    );
+    const replay = await request(app)
+      .post(`/api/events/${event.id}/book`)
+      .set(auth)
+      .set("Idempotency-Key", key)
+      .send({ tickets: 2 });
+    expect(replay.status).toBe(200);
+    expect(replay.body.id).toBe(original.body.id);
+    const rejected = await request(app).post(`/api/events/${event.id}/book`).set(auth).send({ tickets: 1 });
+    expect(rejected.status).toBe(409);
+    expect(rejected.body.error.code).toBe("WAITING_ROOM_REQUIRED");
+    expect(await availableOf(event.id)).toBe(8);
+  });
   it("books tickets, snapshots the price, and decrements seats", async () => {
     const auth = await adminAuth();
     const event = await createEvent(auth, { ticketPrice: "499.50" });

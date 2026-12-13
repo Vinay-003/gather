@@ -15,6 +15,7 @@ import { api, ApiError } from "../../lib/api.js";
 import { isoToLocalInput, localInputToIso } from "../../lib/format.js";
 import { Button, ErrorState, Field, Input } from "../../components/ui/ui.js";
 import { CATEGORY_LABELS } from "../events/EventCard.js";
+import { SalePanel } from "./SalePanel.js";
 
 const formSchema = z.object({
   code: z.string().trim().min(1, "Code is required").max(32),
@@ -221,6 +222,7 @@ export function EventFormPage({ mode }: { mode: "new" | "edit" }) {
           </Button>
         </div>
       </form>
+      {mode === "edit" && id ? <SalePanel eventId={id} /> : null}
     </main>
   );
 }

@@ -1,5 +1,13 @@
 import type { Express } from "express";
+import {
+  adminSaleUpsertSchema,
+  queueMetricsSchema,
+  saleGenerationRequestSchema,
+  waitingRoomJoinSchema,
+  waitingRoomStatusSchema,
+} from "@gather/contracts";
 import swaggerUi from "swagger-ui-express";
+import { z } from "zod";
 import type { Config } from "./config/env.js";
 
 const errorSchema = {
@@ -31,6 +39,59 @@ const pageParams = [
   { name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } },
   { name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 12 } },
 ];
+
+const saleConfig = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "eventId",
+    "saleGeneration",
+    "bookingMode",
+    "queuePolicy",
+    "saleStatus",
+    "waitingRoomOpensAt",
+    "saleOpensAt",
+    "saleClosesAt",
+    "maxTicketsPerUser",
+    "admissionBatchSize",
+  ],
+  properties: {
+    eventId: { type: "string", format: "uuid" },
+    saleGeneration: { type: "string", format: "uuid" },
+    bookingMode: { type: "string", enum: ["DIRECT", "QUEUED"] },
+    queuePolicy: { type: "string", enum: ["FIFO", "RANDOMIZED_PREQUEUE_FIFO"] },
+    saleStatus: {
+      type: "string",
+      enum: ["DRAFT", "WAITING_ROOM_OPEN", "SALE_OPEN", "PAUSED", "SOLD_OUT", "CLOSED"],
+    },
+    waitingRoomOpensAt: { type: ["string", "null"], format: "date-time" },
+    saleOpensAt: { type: ["string", "null"], format: "date-time" },
+    saleClosesAt: { type: ["string", "null"], format: "date-time" },
+    maxTicketsPerUser: { type: "integer", minimum: 1, maximum: 1_000_000 },
+    admissionBatchSize: { type: "integer", minimum: 1, maximum: 100 },
+  },
+};
+
+const adminSaleUpsert = z.toJSONSchema(adminSaleUpsertSchema);
+const saleGenerationRequest = z.toJSONSchema(saleGenerationRequestSchema);
+const queueMetrics = z.toJSONSchema(queueMetricsSchema);
+const waitingStatus = z.toJSONSchema(waitingRoomStatusSchema);
+const waitingJoin = z.toJSONSchema(waitingRoomJoinSchema);
+const waitingStatusOperation = {
+  summary: "Get the authenticated user's waiting-room entry (gateway only)",
+  description:
+    "Requires the edge gateway and an enabled waiting room. The API origin does not serve this route.",
+  security: authHeader,
+  parameters: idParam,
+  responses: {
+    200: responses("Waiting-room entry", waitingStatus),
+    400: err,
+    401: err,
+    404: err,
+    429: err,
+    503: err,
+  },
+};
 
 const eventDto = {
   type: "object",
@@ -293,12 +354,175 @@ export function createOpenApi(config: Config) {
           responses: { 204: { description: "Deleted" }, 403: err, 404: err, 409: err },
         },
       },
+      "/api/events/{id}/sale": {
+        get: {
+          summary: "Get the current sale configuration for an active event",
+          security: authHeader,
+          parameters: idParam,
+          responses: { 200: responses("Current sale", saleConfig), 400: err, 401: err, 404: err },
+        },
+      },
+      "/api/events/{id}/waiting-room/join": {
+        post: {
+          summary: "Join the waiting room (gateway only)",
+          description:
+            "Requires the edge gateway and an enabled waiting room. A new entry returns 202; an identical retry returns 200. Hosted new joins require Turnstile. Joining does not reserve a seat.",
+          security: authHeader,
+          parameters: idParam,
+          requestBody: { required: true, content: { "application/json": { schema: waitingJoin } } },
+          responses: {
+            200: responses("Existing entry", waitingStatus),
+            202: responses("New entry", waitingStatus),
+            400: err,
+            401: err,
+            404: err,
+            409: err,
+            429: err,
+            503: err,
+          },
+        },
+      },
+      "/api/events/{id}/waiting-room/me": { get: waitingStatusOperation },
+      "/api/events/{id}/waiting-room/status": { get: waitingStatusOperation },
+      "/api/admin/events/{id}/sale-transition": {
+        post: {
+          summary: "Pause a queued sale and begin a generation transition (admin)",
+          description:
+            "Creates an idempotent transition intent and pauses joins. A successor generation is not created until the Durable Object and PostgreSQL drain are verified.",
+          security: authHeader,
+          parameters: idParam,
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["saleGeneration", "transitionId"],
+                  properties: {
+                    saleGeneration: { type: "string", format: "uuid" },
+                    transitionId: { type: "string", format: "uuid" },
+                  },
+                },
+              },
+            },
+          },
+          responses: { 202: responses("Transition started"), 400: err, 401: err, 403: err, 409: err },
+        },
+      },
+      "/api/admin/events/{id}/sale": {
+        get: {
+          summary: "Get the current sale configuration (admin)",
+          security: authHeader,
+          parameters: idParam,
+          responses: { 200: responses("Current sale", saleConfig), 401: err, 403: err, 404: err },
+        },
+        put: {
+          summary: "Create or update a draft sale (admin)",
+          description:
+            "Only a DRAFT sale can be configured. An active sale must be closed or transitioned first; this endpoint never edits a live sale's mode, window, or policy.",
+          security: authHeader,
+          parameters: idParam,
+          requestBody: { required: true, content: { "application/json": { schema: adminSaleUpsert } } },
+          responses: {
+            200: responses("Draft sale", saleConfig),
+            400: err,
+            401: err,
+            403: err,
+            404: err,
+            409: err,
+          },
+        },
+      },
+      "/api/admin/events/{id}/sale/open": {
+        post: {
+          summary: "Open a draft sale (admin)",
+          description:
+            "Transitions DRAFT to WAITING_ROOM_OPEN (before the sale opening time) or SALE_OPEN. Requires the current sale generation.",
+          security: authHeader,
+          parameters: idParam,
+          requestBody: { required: true, content: { "application/json": { schema: saleGenerationRequest } } },
+          responses: {
+            200: responses("Opened sale", saleConfig),
+            400: err,
+            401: err,
+            403: err,
+            404: err,
+            409: err,
+          },
+        },
+      },
+      "/api/admin/events/{id}/sale/close": {
+        post: {
+          summary: "Close an open sale (admin)",
+          description:
+            "Transitions WAITING_ROOM_OPEN, SALE_OPEN, or SOLD_OUT to CLOSED. Already-admitted requests receive definitive SALE_CLOSED outcomes from PostgreSQL. A sale paused for a generation transition is closed by finalizing that transition instead.",
+          security: authHeader,
+          parameters: idParam,
+          requestBody: { required: true, content: { "application/json": { schema: saleGenerationRequest } } },
+          responses: {
+            200: responses("Closed sale", saleConfig),
+            400: err,
+            401: err,
+            403: err,
+            404: err,
+            409: err,
+          },
+        },
+      },
+      "/api/admin/events/{id}/queue-metrics": {
+        get: {
+          summary: "Per-sale queue and execution metrics (admin)",
+          description:
+            "Derived from PostgreSQL execution requests and the sale row: request counts by status, oldest unresolved age, retries, expired leases, last-minute admission/completion counts, outbox backlog, inventory version, and any sold-out cutoff. Waiting-room depth held only in the Durable Object, lock-wait time, and FIFO-violation counters are not available from PostgreSQL and are not reported.",
+          security: authHeader,
+          parameters: idParam,
+          responses: { 200: responses("Queue metrics", queueMetrics), 401: err, 403: err, 404: err },
+        },
+      },
       "/api/admin/events": {
         get: {
           summary: "Admin list including past events (admin)",
           security: authHeader,
           parameters: pageParams,
           responses: { 200: responses("Paginated events", paginated(eventDto)), 403: err },
+        },
+      },
+      "/api/admin/operations/health": {
+        get: {
+          summary: "Protected API, queue and worker readiness (admin)",
+          description:
+            "Process liveness, database reachability, worker heartbeat, queue depth, outbox backlog and database pool counts. Does not certify edge admission readiness.",
+          security: authHeader,
+          responses: {
+            200: responses("Operational health", {
+              type: "object",
+              required: [
+                "process",
+                "database",
+                "bookingWorker",
+                "admission",
+                "outbox",
+                "queueDepth",
+                "execution",
+                "soldOutSales",
+                "databasePool",
+              ],
+              properties: {
+                process: { type: "string", enum: ["alive"] },
+                database: { type: "string", enum: ["reachable", "unavailable"] },
+                bookingWorker: { type: "object" },
+                admission: { type: "object" },
+                outbox: { type: "object" },
+                queueDepth: { type: "integer" },
+                execution: { type: "object" },
+                soldOutSales: { type: "integer" },
+                databasePool: { type: "object" },
+              },
+            }),
+            401: err,
+            403: err,
+          },
         },
       },
       "/api/events/{id}/book": {

@@ -1,0 +1,30 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "gather-edge",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-08",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "BACKEND_ORIGIN": "https://gather-api-1mgq.onrender.com",
+    "FRONTEND_ORIGIN": "https://gather-web-three.vercel.app",
+    "JWT_ISSUER": "gather",
+    "JWT_AUDIENCE": "gather-web",
+    "TURNSTILE_HOSTNAME": "gather-web-three.vercel.app",
+    "TURNSTILE_ACTION": "join_waiting_room",
+    "RATE_LIMIT_ENABLED": "false",
+    "HIGH_DEMAND_BOOKING_ENABLED": "false",
+    "TURNSTILE_ENABLED": "false",
+    "ADMISSION_ALARM_ENABLED": "false"
+  },
+  "durable_objects": { "bindings": [{ "name": "WAITING_ROOM", "class_name": "WaitingRoom" }] },
+  "migrations": [{ "tag": "waiting-room-v1", "new_sqlite_classes": ["WaitingRoom"] }],
+  "ratelimits": [
+    { "name": "AUTH_RATE_LIMIT", "namespace_id": "12001", "simple": { "limit": 20, "period": 60 } },
+    { "name": "WAITING_ROOM_JOIN_RATE_LIMIT", "namespace_id": "12002", "simple": { "limit": 10, "period": 60 } },
+    { "name": "WAITING_ROOM_STATUS_RATE_LIMIT", "namespace_id": "12003", "simple": { "limit": 45, "period": 60 } },
+    { "name": "BOOKING_RATE_LIMIT", "namespace_id": "12004", "simple": { "limit": 20, "period": 60 } },
+    { "name": "ADMIN_RATE_LIMIT", "namespace_id": "12005", "simple": { "limit": 45, "period": 60 } },
+    { "name": "AUTHENTICATED_IP_RATE_LIMIT", "namespace_id": "12006", "simple": { "limit": 3000, "period": 60 } }
+  ]
+}

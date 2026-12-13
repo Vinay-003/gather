@@ -4,6 +4,7 @@ import { BookingsRepository, toBookingDto, type BookingDto, type BookingRecord }
 import { withTransaction } from "../../infrastructure/db/pool.js";
 import { AppError, isLockTimeout, isUniqueViolation } from "../../shared/errors.js";
 import { paiseToRupees } from "../../shared/money.js";
+import { publishInventoryChange } from "../booking-queue/inventory-signals.js";
 
 /** Build the DTO from rows already read inside the transaction (the event
  *  row is locked, so its metadata cannot change under us). */
@@ -76,6 +77,14 @@ export class BookingsService {
 
         if (!event || event.deletedAt) throw AppError.notFound("Event not found");
 
+        const sale = await client.query<{ booking_mode: string }>(
+          "SELECT booking_mode FROM event_sales WHERE event_id = $1 AND is_current",
+          [eventId],
+        );
+        if (sale.rows[0]?.booking_mode === "QUEUED") {
+          throw AppError.conflict("WAITING_ROOM_REQUIRED", "Join the waiting room to book this event");
+        }
+
         // DB clock read AFTER acquiring the lock: a request that waited on
         // the lock must be judged against the time when it actually holds
         // the lock, not when it started waiting.
@@ -147,6 +156,7 @@ export class BookingsService {
           throw AppError.conflict("EVENT_ALREADY_STARTED", "This event has already started");
         }
         await this.eventsRepo.incrementSeats(client, booking.eventId, booking.tickets);
+        await publishInventoryChange(client, booking.eventId);
         this.logger.info({ bookingId, eventId: booking.eventId }, "booking cancelled");
         return dtoFrom(event, { ...booking, status: "CANCELLED" }, cancelledAt);
       });

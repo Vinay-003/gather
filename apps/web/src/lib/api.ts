@@ -8,6 +8,11 @@ import type {
   RegisterInput,
   UpdateEventInput,
   UserDto,
+  SaleConfig,
+  AdminSaleUpsert,
+  QueueMetrics,
+  WaitingRoomStatus,
+  WaitingRoomJoin,
 } from "@gather/contracts";
 
 const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "http://localhost:4000";
@@ -153,6 +158,48 @@ export const api = {
     request<Paginated<EventDto>>(`/api/events${qs({ page, pageSize })}`),
   searchEvents: (params: SearchParams) => request<Paginated<EventDto>>(`/api/events/search${qs(params)}`),
   getEvent: (id: string) => request<EventDto>(`/api/events/${id}`),
+  getSale: (id: string) => request<SaleConfig>(`/api/events/${id}/sale`),
+  getAdminSale: (id: string) => request<SaleConfig>(`/api/admin/events/${id}/sale`),
+  updateAdminSale: (id: string, input: AdminSaleUpsert) =>
+    request<SaleConfig>(`/api/admin/events/${id}/sale`, { method: "PUT", body: JSON.stringify(input) }),
+  openSale: (id: string, saleGeneration: string) =>
+    request<SaleConfig>(`/api/admin/events/${id}/sale/open`, {
+      method: "POST",
+      body: JSON.stringify({ saleGeneration }),
+    }),
+  closeSale: (id: string, saleGeneration: string) =>
+    request<SaleConfig>(`/api/admin/events/${id}/sale/close`, {
+      method: "POST",
+      body: JSON.stringify({ saleGeneration }),
+    }),
+  beginSaleTransition: (
+    id: string,
+    input: {
+      saleGeneration: string;
+      transitionId: string;
+      nextSale: {
+        saleGeneration: string;
+        bookingMode: "DIRECT" | "QUEUED";
+        queuePolicy: "FIFO" | "RANDOMIZED_PREQUEUE_FIFO";
+        waitingRoomOpensAt: string | null;
+        saleOpensAt: string | null;
+        saleClosesAt: string | null;
+        maxTicketsPerUser: number;
+        admissionBatchSize: number;
+      };
+    },
+  ) =>
+    request<{ eventId: string; saleGeneration: string; transitionId: string }>(
+      `/api/admin/events/${id}/sale-transition`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+  queueMetrics: (id: string) => request<QueueMetrics>(`/api/admin/events/${id}/queue-metrics`),
+  waitingStatus: (id: string) => request<WaitingRoomStatus>(`/api/events/${id}/waiting-room/me`),
+  joinWaitingRoom: (id: string, input: WaitingRoomJoin) =>
+    request<WaitingRoomStatus>(`/api/events/${id}/waiting-room/join`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   createEvent: (input: CreateEventInput) =>
     request<EventDto>("/api/events", { method: "POST", body: JSON.stringify(input) }),
   updateEvent: (id: string, input: UpdateEventInput) =>

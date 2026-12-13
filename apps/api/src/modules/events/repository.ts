@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "../../infrastructure/db/pool.js";
 import { paiseToRupees } from "../../shared/money.js";
-import type { EventCategory } from "@gather/contracts";
+import { saleConfigSchema, type EventCategory } from "@gather/contracts";
 
 export interface EventRecord {
   id: string;
@@ -86,6 +86,42 @@ export class EventsRepository {
   constructor(private readonly pool: Pool) {}
   getPool(): Pool {
     return this.pool;
+  }
+
+  async findCurrentSale(eventId: string) {
+    const result = await this.pool.query<{
+      event_id: string;
+      sale_generation: string;
+      booking_mode: string;
+      queue_policy: string;
+      sale_status: string;
+      waiting_room_opens_at: Date | null;
+      sale_opens_at: Date | null;
+      sale_closes_at: Date | null;
+      max_tickets_per_user: number;
+      admission_batch_size: number;
+    }>(
+      `SELECT s.event_id, s.sale_generation, s.booking_mode, s.queue_policy, s.sale_status,
+               s.waiting_room_opens_at, s.sale_opens_at, s.sale_closes_at,
+               s.max_tickets_per_user, s.admission_batch_size
+        FROM event_sales s JOIN events e ON e.id = s.event_id
+        WHERE s.event_id = $1 AND s.is_current AND e.deleted_at IS NULL`,
+      [eventId],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return saleConfigSchema.parse({
+      eventId: row.event_id,
+      saleGeneration: row.sale_generation,
+      bookingMode: row.booking_mode,
+      queuePolicy: row.queue_policy,
+      saleStatus: row.sale_status,
+      waitingRoomOpensAt: row.waiting_room_opens_at?.toISOString() ?? null,
+      saleOpensAt: row.sale_opens_at?.toISOString() ?? null,
+      saleClosesAt: row.sale_closes_at?.toISOString() ?? null,
+      maxTicketsPerUser: row.max_tickets_per_user,
+      admissionBatchSize: row.admission_batch_size,
+    });
   }
 
   async dbNow(executor: Executor = this.pool): Promise<Date> {

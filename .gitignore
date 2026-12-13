@@ -13,6 +13,7 @@ supabase/.temp/
 .taste-skill/
 .unslop/
 *.tsbuildinfo
+apps/edge/.wrangler-queued-e2e-*/
 apps/web/dist/
 apps/api/dist/
 packages/contracts/dist/

@@ -1,0 +1,2 @@
+ALTER TABLE event_sales ADD COLUMN admission_cursor BIGINT NOT NULL DEFAULT 0
+  CHECK (admission_cursor BETWEEN 0 AND 9007199254740991);

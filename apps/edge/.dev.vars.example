@@ -1,0 +1,11 @@
+LOCAL_DEVELOPMENT=true
+BACKEND_ORIGIN=http://127.0.0.1:4000
+FRONTEND_ORIGIN=http://localhost:5173
+JWT_SECRET=gather-local-example-change-to-match-the-api
+JWT_ISSUER=gather
+JWT_AUDIENCE=gather-web
+RATE_LIMIT_ENABLED=false
+HIGH_DEMAND_BOOKING_ENABLED=false
+TURNSTILE_ENABLED=false
+TURNSTILE_HOSTNAME=localhost
+TURNSTILE_ACTION=waiting-room-join
