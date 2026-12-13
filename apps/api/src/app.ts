@@ -21,6 +21,7 @@ import { z } from "zod";
 import { withTransaction } from "./infrastructure/db/pool.js";
 import { claimInternalNonce } from "./infrastructure/db/internal-nonce.js";
 import { admitBookingRequestInTransaction } from "./modules/booking-queue/admission-repository.js";
+import { recordSaleTransitionFenceInTransaction } from "./modules/booking-queue/sale-transition.js";
 import { AppError } from "./shared/errors.js";
 
 export interface AppDeps {
@@ -54,7 +55,7 @@ export function createApp(deps: AppDeps): Express {
     next();
   });
   app.post(
-    ["/internal/booking-requests/admit", "/internal/sales/authority"],
+    ["/internal/booking-requests/admit", "/internal/sales/authority", "/internal/sales/transitions/fence"],
     (_req, _res, next) => {
       if (!config.highDemandBookingEnabled || !config.internalAdmissionKeys.length)
         return next(AppError.notFound());
@@ -83,7 +84,11 @@ export function createApp(deps: AppDeps): Express {
         !req.is("application/json") ||
         !Buffer.isBuffer(req.body) ||
         req.originalUrl !== target ||
-        !["/internal/booking-requests/admit", "/internal/sales/authority"].includes(target)
+        ![
+          "/internal/booking-requests/admit",
+          "/internal/sales/authority",
+          "/internal/sales/transitions/fence",
+        ].includes(target)
       )
         throw AppError.unauthorized();
       const verified = await verifyInternalRequest(
@@ -120,6 +125,18 @@ export function createApp(deps: AppDeps): Express {
           throw AppError.unauthorized();
         if (target === "/internal/booking-requests/admit")
           return admitBookingRequestInTransaction(client, body as never);
+        if (target === "/internal/sales/transitions/fence") {
+          const proof = z
+            .strictObject({
+              eventId: z.uuid(),
+              saleGeneration: z.uuid(),
+              transitionId: z.uuid(),
+              unresolvedEntries: z.literal(0),
+            })
+            .safeParse(body);
+          if (!proof.success) throw AppError.validation("Invalid transition fence proof");
+          return recordSaleTransitionFenceInTransaction(client, proof.data);
+        }
         const identity = z.strictObject({ eventId: z.uuid(), saleGeneration: z.uuid() }).safeParse(body);
         if (!identity.success) throw AppError.validation("Invalid sale identity");
         const event = await client.query<{ available_seats: number; deleted_at: Date | null }>(
