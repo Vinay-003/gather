@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { makePool, resetDb } from "./helpers.js";
-import { runOutboxCycle, startOutboxWorker } from "../src/modules/booking-queue/outbox-worker.js";
+import {
+  runOutboxCycle,
+  startOutboxWorker,
+  loadOutboxTransport,
+} from "../src/modules/booking-queue/outbox-worker.js";
 
 const pool = makePool(5);
 const eventId = randomUUID(),
@@ -29,6 +33,25 @@ beforeEach(async () => {
   );
 });
 afterAll(async () => pool.end());
+
+it("fails closed if an enabled dispatcher lacks a secure endpoint and directional key", () => {
+  expect(() => loadOutboxTransport({})).toThrow();
+  expect(() =>
+    loadOutboxTransport({
+      OUTBOX_EDGE_ORIGIN: "http://edge.example",
+      OUTBOX_SIGNING_KEY: `api1:${"ab".repeat(32)}`,
+    }),
+  ).toThrow();
+  expect(() =>
+    loadOutboxTransport({ OUTBOX_EDGE_ORIGIN: "https://edge.example", OUTBOX_SIGNING_KEY: "api1:short" }),
+  ).toThrow();
+  expect(
+    loadOutboxTransport({
+      OUTBOX_EDGE_ORIGIN: "https://edge.example",
+      OUTBOX_SIGNING_KEY: `api1:${"ab".repeat(32)}`,
+    }),
+  ).toMatchObject({ origin: "https://edge.example", key: { id: "api1" } });
+});
 
 it("delivers one due message with a signed request and marks it durable", async () => {
   const send = vi.fn(async () => Response.json({ id }));
