@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, expect, it } from "vitest";
 import { makePool, resetDb } from "./helpers.js";
-import { beginSaleTransition } from "../src/modules/booking-queue/sale-transition.js";
+import { beginSaleTransition, finalizeSaleTransition } from "../src/modules/booking-queue/sale-transition.js";
 import { recordSaleTransitionFence } from "../src/modules/booking-queue/sale-transition.js";
 
 const pool = makePool(5);
@@ -19,6 +19,30 @@ beforeEach(async () => {
   );
 });
 afterAll(async () => pool.end());
+
+it("switches generations only after the durable drain fence and keeps the successor closed", async () => {
+  const transitionId = randomUUID();
+  await beginSaleTransition(pool, { eventId, saleGeneration, transitionId });
+  const nextGeneration = randomUUID();
+  const nextSale = {
+    saleGeneration: nextGeneration,
+    bookingMode: "QUEUED" as const,
+    queuePolicy: "FIFO" as const,
+    waitingRoomOpensAt: new Date(Date.now() + 3_600_000).toISOString(),
+    saleOpensAt: new Date(Date.now() + 7_200_000).toISOString(),
+    saleClosesAt: new Date(Date.now() + 10_800_000).toISOString(),
+    maxTicketsPerUser: 4,
+    admissionBatchSize: 5,
+  };
+  const input = { eventId, saleGeneration, transitionId, nextSale };
+  await expect(finalizeSaleTransition(pool, input)).rejects.toMatchObject({ code: "TRANSITION_NOT_DRAINED" });
+  await recordSaleTransitionFence(pool, { eventId, saleGeneration, transitionId, unresolvedEntries: 0 });
+  expect(await finalizeSaleTransition(pool, input)).toMatchObject({ eventId, oldGeneration: saleGeneration, saleGeneration: nextGeneration });
+  const rows = await pool.query("SELECT sale_generation,is_current,sale_status FROM event_sales WHERE event_id=$1 ORDER BY created_at", [eventId]);
+  expect(rows.rows.filter((row) => row.is_current)).toEqual([{ sale_generation: nextGeneration, is_current: true, sale_status: "DRAFT" }]);
+  expect(rows.rows.find((row) => row.sale_generation === saleGeneration).is_current).toBe(false);
+  expect(await finalizeSaleTransition(pool, input)).toMatchObject({ saleGeneration: nextGeneration });
+});
 
 it("pauses the current generation atomically and makes transition retries idempotent", async () => {
   const transitionId = randomUUID();
