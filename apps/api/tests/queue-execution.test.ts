@@ -96,3 +96,34 @@ it("rolls back booking and inventory if outbox persistence fails", async () => {
   }
   expect(await executeClaim(pool, claim)).toMatchObject({ status: "CONFIRMED" });
 });
+
+it("does not execute before the authoritative sale opening time", async () => {
+  await pool.query("UPDATE event_sales SET sale_opens_at=now()+interval '30 minutes' WHERE event_id=$1", [
+    eventId,
+  ]);
+  const claim = await claimNextForSale(pool, eventId, saleGeneration, "worker", 30);
+  if (!claim) throw new Error("missing claim");
+  expect(await executeClaim(pool, claim)).toBeNull();
+  expect((await pool.query("SELECT count(*)::int AS count FROM bookings")).rows[0].count).toBe(0);
+  expect(
+    (await pool.query("SELECT available_seats FROM events WHERE id=$1", [eventId])).rows[0].available_seats,
+  ).toBe(3);
+});
+
+it("does not collide with a direct booking whose client key equals the request ID", async () => {
+  await pool.query(
+    "INSERT INTO bookings(user_id,event_id,tickets,unit_price_paise,total_price_paise,booked_at,idempotency_key) VALUES($1,$2,1,100,100,now(),$3)",
+    [userId, eventId, requestId],
+  );
+  await pool.query("UPDATE events SET available_seats=available_seats-1 WHERE id=$1", [eventId]);
+  const claim = await claimNextForSale(pool, eventId, saleGeneration, "worker", 30);
+  if (!claim) throw new Error("missing claim");
+  expect(await executeClaim(pool, claim)).toMatchObject({ status: "CONFIRMED" });
+  expect(
+    (await pool.query("SELECT count(*)::int AS count FROM bookings WHERE event_id=$1", [eventId])).rows[0]
+      .count,
+  ).toBe(2);
+  expect(
+    (await pool.query("SELECT available_seats FROM events WHERE id=$1", [eventId])).rows[0].available_seats,
+  ).toBe(0);
+});
