@@ -127,6 +127,12 @@ export const adminSaleUpsertSchema = z.strictObject({
 
 export const saleGenerationRequestSchema = z.strictObject({ saleGeneration: z.uuid() });
 
+export const admissionSkipRequestSchema = z.strictObject({
+  ...saleIdentity,
+  skipUntilSequence: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  cutoffVersion: updateVersionSchema,
+});
+
 export const queueMetricsSchema = z.strictObject({
   eventId: z.uuid(),
   saleGeneration: z.uuid().nullable(),
@@ -290,6 +296,7 @@ export type AdmissionRequest = z.infer<typeof admissionRequestSchema>;
 export type AdmissionResponse = z.infer<typeof admissionResponseSchema>;
 export type ExecutionRequestStatus = z.infer<typeof executionRequestStatusSchema>;
 export type BookingRequestStatus = z.infer<typeof bookingRequestStatusSchema>;
+export type AdmissionSkipRequest = z.infer<typeof admissionSkipRequestSchema>;
 export type AdminSaleUpsert = z.infer<typeof adminSaleUpsertSchema>;
 export type QueueMetrics = z.infer<typeof queueMetricsSchema>;
 export type QueueResultNotification = z.infer<typeof queueResultNotificationSchema>;

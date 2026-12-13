@@ -4,6 +4,7 @@ import { deliverNextAdmission } from "./admission-delivery.js";
 import { pumpAdmissions } from "./admission-pump.js";
 import { fetchSaleAuthority } from "./sale-authority.js";
 import { reconcileAdmission } from "./reconciliation.js";
+import { reportAdmissionSkip } from "./admission-skip.js";
 import { parseInternalKey } from "./transition-coordinator.js";
 import {
   type AdmissionRequest,
@@ -72,6 +73,7 @@ type EntryRow = {
   status: "WAITING" | "ADMITTING" | "ADMITTED" | "CONFIRMED" | "REJECTED";
   booking_request_id: string | null;
   result_payload?: string | null;
+  derived_cutoff_version?: number | null;
 };
 type AdmissionRow = EntryRow & { user_id: string; payload_hash: string; admission_id: string | null };
 type StateRow = { next_sequence: number; admission_cursor: number };
@@ -201,6 +203,15 @@ export class WaitingRoom extends DurableObject {
         CREATE TABLE IF NOT EXISTS transition_drain_intent (
           id INTEGER PRIMARY KEY CHECK (id = 1), transition_id TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS sold_out_rejections (
+          entry_id TEXT PRIMARY KEY REFERENCES waiting_entries(id),
+          cutoff_version INTEGER NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS admission_skip_reports (
+          id INTEGER PRIMARY KEY CHECK(id=1), reported_until INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT OR IGNORE INTO admission_skip_reports(id, reported_until) VALUES(1, 0);
       `);
     });
   }
@@ -232,6 +243,63 @@ export class WaitingRoom extends DurableObject {
     )
       return null;
     return { sequence: parsed.data.soldOutCutoffSequence, version: parsed.data.version };
+  }
+
+  /**
+   * Persists terminal sold-out rejections for waiting entries beyond the
+   * active cutoff, in bounded batches. Only runs while the cutoff is the
+   * latest applied inventory version: a restock superseding it stops further
+   * materialization, so entries not yet materialized retain their priority,
+   * while materialized entries stay REJECTED forever. Caller must be inside
+   * a transactionSync.
+   */
+  #materializeCutoffBatch(limit = 100): number {
+    const cutoff = this.#cutoff();
+    if (!cutoff) return 0;
+    const sql = this.ctx.storage.sql;
+    const rows = sql
+      .exec<{ id: string; sequence_number: number }>(
+        "SELECT id,sequence_number FROM waiting_entries WHERE status='WAITING' AND sequence_number>? ORDER BY sequence_number LIMIT ?",
+        cutoff.sequence,
+        limit,
+      )
+      .toArray();
+    const now = Date.now();
+    for (const row of rows) {
+      sql.exec(
+        "INSERT INTO sold_out_rejections(entry_id,cutoff_version,created_at) VALUES(?,?,?) ON CONFLICT(entry_id) DO NOTHING",
+        row.id,
+        cutoff.version,
+        now,
+      );
+      sql.exec(
+        "UPDATE waiting_entries SET status='REJECTED',updated_at=? WHERE id=? AND status='WAITING'",
+        now,
+        row.id,
+      );
+    }
+    return rows.length;
+  }
+
+  #maxMaterializedSkip(): { sequence: number; version: number } | null {
+    const row = this.ctx.storage.sql
+      .exec<{ sequence_number: number; cutoff_version: number }>(
+        `SELECT w.sequence_number,s.cutoff_version FROM sold_out_rejections s
+         JOIN waiting_entries w ON w.id=s.entry_id ORDER BY w.sequence_number DESC LIMIT 1`,
+      )
+      .toArray()[0];
+    return row ? { sequence: row.sequence_number, version: row.cutoff_version } : null;
+  }
+
+  #earlierUnresolvedExists(sequence: number): boolean {
+    return (
+      this.ctx.storage.sql
+        .exec(
+          "SELECT 1 FROM waiting_entries WHERE sequence_number<? AND status NOT IN ('CONFIRMED','REJECTED') LIMIT 1",
+          sequence,
+        )
+        .toArray().length > 0
+    );
   }
 
   /**
@@ -307,6 +375,7 @@ export class WaitingRoom extends DurableObject {
         .exec<{ transition_id: string }>("SELECT transition_id FROM transition_fence WHERE id=1")
         .toArray()[0];
       if (fence && fence.transition_id !== transitionId) return { kind: "conflict" as const };
+      this.#materializeCutoffBatch();
       const unresolved = this.#unresolvedCount();
       if (fence) return { kind: "fenced" as const, unresolved };
       if (!intent)
@@ -338,6 +407,10 @@ export class WaitingRoom extends DurableObject {
       if (previous && previous.transition_id !== transitionId) return { kind: "conflict" as const };
       const intent = this.#drainIntent();
       if (intent && intent !== transitionId) return { kind: "conflict" as const };
+      // Each fence attempt materializes one bounded batch first, so a
+      // generation with unmaterialized sold-out entries can never be
+      // falsely declared drained.
+      this.#materializeCutoffBatch();
       const unresolved = this.#unresolvedCount();
       if (unresolved > 0) return { kind: "draining" as const, unresolved };
       if (!previous) sql.exec("INSERT INTO transition_fence(id,transition_id) VALUES(1,?)", transitionId);
@@ -354,9 +427,11 @@ export class WaitingRoom extends DurableObject {
   #rowFor(userId: string): EntryRow | undefined {
     return this.ctx.storage.sql
       .exec<EntryRow>(
-        `SELECT w.id, w.requested_quantity, w.sequence_number, w.status, d.booking_request_id, r.payload AS result_payload
+        `SELECT w.id, w.requested_quantity, w.sequence_number, w.status, d.booking_request_id, r.payload AS result_payload,
+                s.cutoff_version AS derived_cutoff_version
          FROM waiting_entries w LEFT JOIN admission_deliveries d ON d.waiting_entry_id = w.id
          LEFT JOIN result_receipts r ON r.entry_id = w.id
+         LEFT JOIN sold_out_rejections s ON s.entry_id = w.id
          WHERE w.user_id = ?`,
         userId,
       )
@@ -387,8 +462,32 @@ export class WaitingRoom extends DurableObject {
         ? { ...base, status: "CONFIRMED", bookingId: result.bookingId, failureCode: null }
         : { ...base, status: "REJECTED", bookingId: null, failureCode: result.failureCode };
     }
-    // A cutoff pauses admission; only a durable booking result is terminal.
-    const position = Math.max(1, row.sequence_number - this.#state().admission_cursor);
+    // Persisted sold-out materialization is terminal in its own right: it has
+    // no booking request and must survive later restocks and eviction.
+    if (row.status === "REJECTED" && row.derived_cutoff_version != null) {
+      return {
+        eventId: identity.eventId,
+        saleGeneration: identity.saleGeneration,
+        entryId: row.id,
+        requestedQuantity: row.requested_quantity,
+        status: "REJECTED",
+        failureCode: "INSUFFICIENT_SEATS",
+        bookingId: null,
+        bookingRequestId: null,
+        position: null,
+        pollAfterMs: null,
+      };
+    }
+    // Position counts entries still awaiting admission ahead of this one
+    // (admitted/processing entries and terminal materialized rejections no
+    // longer occupy a queue position).
+    const position =
+      this.ctx.storage.sql
+        .exec<{ count: number }>(
+          "SELECT COUNT(*) AS count FROM waiting_entries WHERE sequence_number<? AND status IN ('WAITING','ADMITTING')",
+          row.sequence_number,
+        )
+        .one().count + 1;
     const base = {
       eventId: identity.eventId,
       saleGeneration: identity.saleGeneration,
@@ -450,6 +549,9 @@ export class WaitingRoom extends DurableObject {
           result.version,
           payload,
         );
+        // If this version is a sold-out cutoff, terminally materialize the
+        // first bounded batch now; the alarm continues remaining batches.
+        this.#materializeCutoffBatch();
         return { kind: "applied" as const };
       });
       await this.ctx.storage.sync();
@@ -489,7 +591,7 @@ export class WaitingRoom extends DurableObject {
           return { kind: "conflict" };
         if (row.status === "ADMITTING") {
           if (
-            row.sequence_number !== this.#state().admission_cursor + 1 ||
+            this.#earlierUnresolvedExists(row.sequence_number) ||
             sql
               .exec("SELECT 1 FROM admission_deliveries WHERE booking_request_id=?", result.bookingRequestId)
               .toArray().length
@@ -630,6 +732,9 @@ export class WaitingRoom extends DurableObject {
         (request) => fetch(request),
         this.#admissionLocal,
       );
+      const materialized = this.ctx.storage.transactionSync(() => this.#materializeCutoffBatch());
+      if (materialized > 0) await this.ctx.storage.sync();
+      await this.#reportAdmissionSkip(eventId, saleGeneration, origin, key);
       const outcome = await pumpAdmissions({
         fetchAuthority: () =>
           fetchSaleAuthority({
@@ -651,7 +756,18 @@ export class WaitingRoom extends DurableObject {
             local: this.#admissionLocal,
           }),
       });
-      if (outcome.kind === "retry") {
+      const cutoff = this.#cutoff();
+      const moreMaterialization =
+        cutoff !== null &&
+        this.ctx.storage.sql
+          .exec(
+            "SELECT 1 FROM waiting_entries WHERE status='WAITING' AND sequence_number>? LIMIT 1",
+            cutoff.sequence,
+          )
+          .toArray().length > 0;
+      if (moreMaterialization) {
+        await this.ctx.storage.setAlarm(Date.now() + 5_000);
+      } else if (outcome.kind === "retry") {
         await this.ctx.storage.setAlarm(Date.now() + 15_000);
       } else if (outcome.kind === "bounded" || outcome.kind === "at_capacity") {
         await this.ctx.storage.setAlarm(Date.now() + 5_000);
@@ -668,6 +784,41 @@ export class WaitingRoom extends DurableObject {
       // slowly instead of spinning, and a later join or drain re-arms sooner.
       await this.ctx.storage.setAlarm(Date.now() + 60_000).catch(() => {});
     }
+  }
+
+  /** Reports a newly advanced materialization watermark; failures retry next alarm. */
+  async #reportAdmissionSkip(
+    eventId: string,
+    saleGeneration: string,
+    origin: string,
+    key: InternalSigningKey,
+  ): Promise<void> {
+    const max = this.#maxMaterializedSkip();
+    if (!max) return;
+    const reported =
+      this.ctx.storage.sql
+        .exec<{ reported_until: number }>("SELECT reported_until FROM admission_skip_reports WHERE id=1")
+        .toArray()[0]?.reported_until ?? 0;
+    if (max.sequence <= reported) return;
+    const recorded = await reportAdmissionSkip({
+      eventId,
+      saleGeneration,
+      skipUntilSequence: max.sequence,
+      cutoffVersion: max.version,
+      origin,
+      key,
+      forward: (request) => fetch(request),
+      local: this.#admissionLocal,
+    });
+    if (recorded === null) return;
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "UPDATE admission_skip_reports SET reported_until=? WHERE id=1 AND reported_until<?",
+        recorded,
+        recorded,
+      );
+    });
+    await this.ctx.storage.sync();
   }
 
   /** Bounded reconciliation is independent of notification delivery. */
@@ -722,6 +873,10 @@ export class WaitingRoom extends DurableObject {
     const limit = readiness?.maxOutstanding ?? defaultMaxOutstanding;
     const result = this.ctx.storage.transactionSync<PrepareAdmissionResult>(() => {
       this.#applyAuthoritySnapshot(readiness);
+      // One bounded materialization batch first: entries beyond an active
+      // cutoff become persistently terminal before head selection, so they
+      // are skipped here without any PostgreSQL inventory transaction.
+      this.#materializeCutoffBatch();
       const now = Date.now();
       const sequence = this.#state().admission_cursor + 1;
       const head = this.ctx.storage.sql
@@ -729,7 +884,8 @@ export class WaitingRoom extends DurableObject {
           `SELECT w.id, w.user_id, w.requested_quantity, w.sequence_number, w.payload_hash, w.status,
                 d.admission_id, d.booking_request_id
          FROM waiting_entries w LEFT JOIN admission_deliveries d ON d.waiting_entry_id = w.id
-         WHERE w.sequence_number = ?`,
+         WHERE w.sequence_number >= ? AND w.status IN ('WAITING','ADMITTING')
+         ORDER BY w.sequence_number LIMIT 1`,
           sequence,
         )
         .toArray()[0];
@@ -758,8 +914,9 @@ export class WaitingRoom extends DurableObject {
           (config.bookingMode === "QUEUED" && config.queuePolicy === "FIFO" && terminalSale));
       if (!head) return { kind: canPrepare ? "empty" : "paused" };
       // Beyond the sold-out cutoff the head was never admitted and must not
-      // be prepared; its status is derived as REJECTED without a PostgreSQL
-      // inventory transaction.
+      // be prepared. Materialization above handles the first batch; if more
+      // entries remain beyond the batch limit, report sold_out so the alarm
+      // continues materializing instead of admitting them.
       const cutoff = this.#cutoff();
       if (head.status === "WAITING" && cutoff && head.sequence_number > cutoff.sequence)
         return { kind: "sold_out" };
@@ -800,7 +957,7 @@ export class WaitingRoom extends DurableObject {
           admissionId,
           waitingEntryId: head.id,
           userId: head.user_id,
-          sequenceNumber: sequence,
+          sequenceNumber: head.sequence_number,
           quantity: head.requested_quantity,
           payloadHash: head.payload_hash,
         },
@@ -847,7 +1004,9 @@ export class WaitingRoom extends DurableObject {
       if (head.booking_request_id) {
         return { kind: head.booking_request_id === requestId ? "acknowledged" : "conflict" };
       }
-      if (head.status !== "ADMITTING" || head.sequence_number !== this.#state().admission_cursor + 1) {
+      // The acknowledged entry must be the earliest unresolved entry;
+      // terminally materialized sold-out entries before it do not block it.
+      if (head.status !== "ADMITTING" || this.#earlierUnresolvedExists(head.sequence_number)) {
         return { kind: "conflict" };
       }
       const duplicate = this.ctx.storage.sql

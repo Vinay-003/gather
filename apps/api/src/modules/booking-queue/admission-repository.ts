@@ -47,12 +47,16 @@ export async function admitBookingRequestInTransaction(client: PoolClient, raw: 
     }
     const sale = await client.query<{
       admission_cursor: string;
+      admission_skip_until: string;
       eligible: boolean;
       max_tickets_per_user: number;
     }>(
-      `SELECT s.admission_cursor, s.max_tickets_per_user,
+      `SELECT s.admission_cursor, s.admission_skip_until, s.max_tickets_per_user,
         (s.is_current AND s.booking_mode='QUEUED'
-          AND (s.sold_out_cutoff_sequence IS NULL OR $3 <= s.sold_out_cutoff_sequence)
+          AND (s.sold_out_cutoff_sequence IS NULL OR $3 <= s.sold_out_cutoff_sequence
+               OR s.sale_status <> 'SOLD_OUT')
+          AND NOT (s.sold_out_cutoff_sequence IS NOT NULL AND $3 > s.sold_out_cutoff_sequence
+                   AND $3 <= s.admission_skip_until)
           AND ((s.sale_status='SALE_OPEN' AND s.sale_opens_at <= clock_timestamp())
             OR s.sale_status IN ('CLOSED','SOLD_OUT')
             OR (s.sale_status='PAUSED' AND EXISTS (
@@ -64,7 +68,11 @@ export async function admitBookingRequestInTransaction(client: PoolClient, raw: 
     );
     const current = sale.rows[0];
     if (!current || !current.eligible) throw AppError.conflict("SALE_NOT_OPEN", "Sale is not open");
-    if (Number(current.admission_cursor) + 1 !== input.sequenceNumber)
+    // Sequences the Durable Object terminally rejected beyond a sold-out
+    // cutoff are covered by the skip watermark and never admitted; the next
+    // admissible sequence follows the greater of cursor and watermark.
+    const effectiveCursor = Math.max(Number(current.admission_cursor), Number(current.admission_skip_until));
+    if (effectiveCursor + 1 !== input.sequenceNumber)
       throw AppError.conflict("ADMISSION_OUT_OF_ORDER", "Earlier admission is unresolved");
     const hash = createHash("sha256")
       .update(JSON.stringify([input.eventId, input.saleGeneration, input.userId, input.quantity]))

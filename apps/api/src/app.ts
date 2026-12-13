@@ -13,7 +13,10 @@ import { AuthRepository } from "./modules/auth/repository.js";
 import { createAuthRouter } from "./modules/auth/routes.js";
 import { AuthService } from "./modules/auth/service.js";
 import { admitBookingRequestInTransaction } from "./modules/booking-queue/admission-repository.js";
-import { recordSoldOutCutoffIfDrained } from "./modules/booking-queue/inventory-signals.js";
+import {
+  advanceAdmissionSkipInTransaction,
+  recordSoldOutCutoffIfDrained,
+} from "./modules/booking-queue/inventory-signals.js";
 import {
   beginSaleTransition,
   finalizeSaleTransitionInTransaction,
@@ -66,6 +69,7 @@ export function createApp(deps: AppDeps): Express {
     [
       "/internal/booking-requests/admit",
       "/internal/booking-requests/reconcile",
+      "/internal/sales/admission-skip",
       "/internal/sales/authority",
       "/internal/sales/transitions/fence",
       "/internal/sales/transitions/finalize",
@@ -101,6 +105,7 @@ export function createApp(deps: AppDeps): Express {
         ![
           "/internal/booking-requests/admit",
           "/internal/booking-requests/reconcile",
+          "/internal/sales/admission-skip",
           "/internal/sales/authority",
           "/internal/sales/transitions/fence",
           "/internal/sales/transitions/finalize",
@@ -141,6 +146,8 @@ export function createApp(deps: AppDeps): Express {
           throw AppError.unauthorized();
         if (target === "/internal/booking-requests/admit")
           return admitBookingRequestInTransaction(client, body as never);
+        if (target === "/internal/sales/admission-skip")
+          return advanceAdmissionSkipInTransaction(client, body);
         if (target === "/internal/booking-requests/reconcile") {
           const identity = z
             .strictObject({ eventId: z.uuid(), saleGeneration: z.uuid(), admissionId: z.uuid() })
@@ -240,7 +247,9 @@ export function createApp(deps: AppDeps): Express {
         const recorded = await recordSoldOutCutoffIfDrained(client, identity.data.eventId);
         const soldOutCutoff = recorded
           ? recorded
-          : row.sold_out_cutoff_sequence !== null && row.sold_out_inventory_version !== null
+          : row.sale_status === "SOLD_OUT" &&
+              row.sold_out_cutoff_sequence !== null &&
+              row.sold_out_inventory_version !== null
             ? {
                 sequenceNumber: Number(row.sold_out_cutoff_sequence),
                 version: Number(row.sold_out_inventory_version),

@@ -163,9 +163,16 @@ describe("SQLite waiting room", () => {
     );
     await evictDurableObject(stub);
     for (const user of users.slice(1)) {
-      expect(await stub.getEntry(user)).toMatchObject({ status: "REJECTED", failureCode: "INSUFFICIENT_SEATS" });
+      expect(await stub.getEntry(user)).toMatchObject({
+        status: "REJECTED",
+        failureCode: "INSUFFICIENT_SEATS",
+      });
     }
-    expect(await stub.join(users[1]!, sale)).toMatchObject({ kind: "entry", created: false, entry: { status: "REJECTED" } });
+    expect(await stub.join(users[1]!, sale)).toMatchObject({
+      kind: "entry",
+      created: false,
+      entry: { status: "REJECTED" },
+    });
   });
 
   it("materializes sold-out rejections in bounded batches; a restock retains unmaterialized priority", async () => {
@@ -197,7 +204,10 @@ describe("SQLite waiting room", () => {
       crypto.randomUUID(),
       now,
     );
-    expect(await stub.getEntry(users[0]!)).toMatchObject({ status: "REJECTED", failureCode: "INSUFFICIENT_SEATS" });
+    expect(await stub.getEntry(users[0]!)).toMatchObject({
+      status: "REJECTED",
+      failureCode: "INSUFFICIENT_SEATS",
+    });
     expect(await stub.getEntry(users[100]!)).toMatchObject({ status: "WAITING", position: 1 });
     expect(await stub.getEntry(users[129]!)).toMatchObject({ status: "WAITING", position: 30 });
     const prepared = await stub.prepareAdmission(sale, { backendHealthy: true, inventoryAvailable: true });
@@ -215,7 +225,7 @@ describe("SQLite waiting room", () => {
 
   it("does not fence a transition while sold-out materialization is incomplete", async () => {
     const { stub, input, sale } = setup();
-    for (let i = 0; i < 130; i++) expect(await stub.join(input(), sale)).toMatchObject({ kind: "entry" });
+    for (let i = 0; i < 250; i++) expect(await stub.join(input(), sale)).toMatchObject({ kind: "entry" });
     const now = Math.floor(Date.now() / 1000);
     await stub.receiveResult(
       {
@@ -232,7 +242,8 @@ describe("SQLite waiting room", () => {
     );
     const transitionId = crypto.randomUUID();
     const identity = { eventId: sale.eventId, saleGeneration: sale.saleGeneration, transitionId };
-    expect(await stub.fenceForTransition(identity)).toMatchObject({ kind: "draining", unresolved: 30 });
+    // Receive applied batch 1 (100), this fence attempt batch 2 (100): 50 remain.
+    expect(await stub.fenceForTransition(identity)).toMatchObject({ kind: "draining", unresolved: 50 });
     // The next bounded batch (driven by the fence retry) materializes the rest.
     expect(await stub.fenceForTransition(identity)).toEqual({ kind: "fenced", unresolved: 0 });
   });
@@ -298,8 +309,14 @@ describe("SQLite waiting room", () => {
       now,
     );
     // Terminal means terminal: a restock never resurrects these entries.
-    expect(await stub.getEntry(first)).toMatchObject({ status: "REJECTED", failureCode: "INSUFFICIENT_SEATS" });
-    expect(await stub.getEntry(second)).toMatchObject({ status: "REJECTED", failureCode: "INSUFFICIENT_SEATS" });
+    expect(await stub.getEntry(first)).toMatchObject({
+      status: "REJECTED",
+      failureCode: "INSUFFICIENT_SEATS",
+    });
+    expect(await stub.getEntry(second)).toMatchObject({
+      status: "REJECTED",
+      failureCode: "INSUFFICIENT_SEATS",
+    });
   });
 
   it("delivers accepted entries after sale closure for a definitive backend outcome", async () => {

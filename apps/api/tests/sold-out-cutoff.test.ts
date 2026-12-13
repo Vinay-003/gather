@@ -221,10 +221,7 @@ it("advances the admission-skip watermark so post-restock admissions skip materi
   expect(await executeNext()).toMatchObject({ status: "CONFIRMED" });
   expect(await executeNext()).toMatchObject({ status: "REJECTED", failureCode: "INSUFFICIENT_SEATS" });
   const soldOut = (
-    await pool.query(
-      "SELECT sold_out_inventory_version FROM event_sales WHERE event_id=$1",
-      [eventId],
-    )
+    await pool.query("SELECT sold_out_inventory_version FROM event_sales WHERE event_id=$1", [eventId])
   ).rows[0];
   const cutoffVersion = Number(soldOut.sold_out_inventory_version);
 
@@ -242,7 +239,8 @@ it("advances the admission-skip watermark so post-restock admissions skip materi
     (await request(app).post("/internal/sales/admission-skip").send(JSON.stringify(skipBody))).status,
   ).toBe(401);
   expect(
-    (await signedPost("/internal/sales/admission-skip", { ...skipBody, cutoffVersion: cutoffVersion + 9 })).status,
+    (await signedPost("/internal/sales/admission-skip", { ...skipBody, cutoffVersion: cutoffVersion + 9 }))
+      .status,
   ).toBeGreaterThanOrEqual(400);
   const skipped = await signedPost("/internal/sales/admission-skip", skipBody);
   expect(skipped.status).toBe(200);
@@ -266,7 +264,11 @@ it("advances the admission-skip watermark so post-restock admissions skip materi
       [eventId],
     )
   ).rows[0];
-  expect(sale).toMatchObject({ sale_status: "SOLD_OUT", sold_out_cutoff_sequence: "6", admission_cursor: "6" });
+  expect(sale).toMatchObject({
+    sale_status: "SOLD_OUT",
+    sold_out_cutoff_sequence: "6",
+    admission_cursor: "6",
+  });
   expect(Number(sale.sold_out_inventory_version)).toBeGreaterThan(cutoffVersion);
 });
 
