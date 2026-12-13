@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
+import { randomUUID } from "node:crypto";
 import { makeApp, makePool, resetDb } from "./helpers.js";
 import type { Pool } from "../src/infrastructure/db/pool.js";
 
@@ -86,6 +87,34 @@ it("exposes only the current sale configuration to authenticated existing users"
 });
 
 describe("POST /api/events", () => {
+  it("allows only an admin to pause a sale for a generation transition", async () => {
+    const token = await adminToken();
+    const auth = { Authorization: `Bearer ${token}` };
+    const created = await request(app).post("/api/events").set(auth).send(eventBody());
+    const eventId = created.body.id as string;
+    const generation = (
+      await pool.query(
+        "INSERT INTO event_sales(event_id,booking_mode,sale_status,sale_opens_at,sale_closes_at) VALUES($1,'QUEUED','SALE_OPEN',now(),now()+interval '1 hour') RETURNING sale_generation",
+        [eventId],
+      )
+    ).rows[0].sale_generation as string;
+    const transitionId = randomUUID();
+    const denied = await request(app)
+      .post(`/api/admin/events/${eventId}/sale-transition`)
+      .set({ Authorization: `Bearer ${await registerToken("transition-customer@example.com")}` })
+      .send({ saleGeneration: generation, transitionId });
+    expect(denied.status).toBe(403);
+    const accepted = await request(app)
+      .post(`/api/admin/events/${eventId}/sale-transition`)
+      .set(auth)
+      .send({ saleGeneration: generation, transitionId });
+    expect(accepted.status).toBe(202);
+    expect(accepted.body).toMatchObject({ eventId, saleGeneration: generation, transitionId });
+    expect(
+      (await pool.query("SELECT sale_status FROM event_sales WHERE event_id=$1", [eventId])).rows[0]
+        .sale_status,
+    ).toBe("PAUSED");
+  });
   it("rejects a price one paise above the limit and accepts the exact maximum", async () => {
     const auth = { Authorization: `Bearer ${await adminToken()}` };
     const event = eventBody({ ticketPrice: "1000000.01" });

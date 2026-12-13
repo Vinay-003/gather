@@ -132,6 +132,51 @@ it("accepts only a signed edge drain proof and records the transition fence idem
   ).toBeTruthy();
   expect((await request(app).post(target).set(headers).send(body)).status).toBe(401);
 });
+
+it("finalizes a generation only through a signed retry-safe successor request", async () => {
+  const transitionId = randomUUID();
+  await beginSaleTransition(pool, { eventId, saleGeneration, transitionId });
+  const fencePath = "/internal/sales/transitions/fence";
+  const fenceBody = JSON.stringify({ eventId, saleGeneration, transitionId, unresolvedEntries: 0 });
+  const fenced = await request(app)
+    .post(fencePath)
+    .set(await signed(fenceBody, randomUUID(), fencePath))
+    .send(fenceBody);
+  expect(fenced.status).toBe(200);
+
+  const target = "/internal/sales/transitions/finalize";
+  const body = JSON.stringify({
+    eventId,
+    saleGeneration,
+    transitionId,
+    nextSale: {
+      saleGeneration: randomUUID(),
+      bookingMode: "QUEUED",
+      queuePolicy: "FIFO",
+      waitingRoomOpensAt: new Date(Date.now() + 3_600_000).toISOString(),
+      saleOpensAt: new Date(Date.now() + 7_200_000).toISOString(),
+      saleClosesAt: new Date(Date.now() + 10_800_000).toISOString(),
+      maxTicketsPerUser: 4,
+      admissionBatchSize: 5,
+    },
+  });
+  const first = await request(app)
+    .post(target)
+    .set(await signed(body, randomUUID(), target))
+    .send(body);
+  expect(first.status).toBe(200);
+  expect(first.body.saleStatus).toBe("DRAFT");
+  const retry = await request(app)
+    .post(target)
+    .set(await signed(body, randomUUID(), target))
+    .send(body);
+  expect(retry.status).toBe(200);
+  expect(retry.body).toEqual(first.body);
+  expect(
+    (await pool.query("SELECT count(*)::int AS count FROM event_sales WHERE event_id=$1", [eventId])).rows[0]
+      .count,
+  ).toBe(2);
+});
 it("accepts signed admission once, rejects nonce replay, and allows fresh-nonce idempotent retry", async () => {
   const body = JSON.stringify(payload());
   const headers = await signed(body);

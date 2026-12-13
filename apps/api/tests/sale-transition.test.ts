@@ -37,9 +37,25 @@ it("switches generations only after the durable drain fence and keeps the succes
   const input = { eventId, saleGeneration, transitionId, nextSale };
   await expect(finalizeSaleTransition(pool, input)).rejects.toMatchObject({ code: "TRANSITION_NOT_DRAINED" });
   await recordSaleTransitionFence(pool, { eventId, saleGeneration, transitionId, unresolvedEntries: 0 });
-  expect(await finalizeSaleTransition(pool, input)).toMatchObject({ eventId, oldGeneration: saleGeneration, saleGeneration: nextGeneration });
-  const rows = await pool.query("SELECT sale_generation,is_current,sale_status FROM event_sales WHERE event_id=$1 ORDER BY created_at", [eventId]);
-  expect(rows.rows.filter((row) => row.is_current)).toEqual([{ sale_generation: nextGeneration, is_current: true, sale_status: "DRAFT" }]);
+  const outboxId = randomUUID();
+  await pool.query(
+    "INSERT INTO booking_outbox(id,event_type,aggregate_id,event_id,sale_generation,payload) VALUES($1,'SALE_CLOSED',$1,$2,$3,'{}')",
+    [outboxId, eventId, saleGeneration],
+  );
+  await expect(finalizeSaleTransition(pool, input)).rejects.toMatchObject({ code: "TRANSITION_NOT_DRAINED" });
+  await pool.query("UPDATE booking_outbox SET delivered_at=now() WHERE id=$1", [outboxId]);
+  expect(await finalizeSaleTransition(pool, input)).toMatchObject({
+    eventId,
+    oldGeneration: saleGeneration,
+    saleGeneration: nextGeneration,
+  });
+  const rows = await pool.query(
+    "SELECT sale_generation,is_current,sale_status FROM event_sales WHERE event_id=$1 ORDER BY created_at",
+    [eventId],
+  );
+  expect(rows.rows.filter((row) => row.is_current)).toEqual([
+    { sale_generation: nextGeneration, is_current: true, sale_status: "DRAFT" },
+  ]);
   expect(rows.rows.find((row) => row.sale_generation === saleGeneration).is_current).toBe(false);
   expect(await finalizeSaleTransition(pool, input)).toMatchObject({ saleGeneration: nextGeneration });
 });

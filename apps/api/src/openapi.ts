@@ -375,12 +375,73 @@ export function createOpenApi(config: Config) {
       },
       "/api/events/{id}/waiting-room/me": { get: waitingStatusOperation },
       "/api/events/{id}/waiting-room/status": { get: waitingStatusOperation },
+      "/api/admin/events/{id}/sale-transition": {
+        post: {
+          summary: "Pause a queued sale and begin a generation transition (admin)",
+          description:
+            "Creates an idempotent transition intent and pauses joins. A successor generation is not created until the Durable Object and PostgreSQL drain are verified.",
+          security: authHeader,
+          parameters: idParam,
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["saleGeneration", "transitionId"],
+                  properties: {
+                    saleGeneration: { type: "string", format: "uuid" },
+                    transitionId: { type: "string", format: "uuid" },
+                  },
+                },
+              },
+            },
+          },
+          responses: { 202: responses("Transition started"), 400: err, 401: err, 403: err, 409: err },
+        },
+      },
       "/api/admin/events": {
         get: {
           summary: "Admin list including past events (admin)",
           security: authHeader,
           parameters: pageParams,
           responses: { 200: responses("Paginated events", paginated(eventDto)), 403: err },
+        },
+      },
+      "/api/admin/operations/health": {
+        get: {
+          summary: "Protected API, queue and worker readiness (admin)",
+          description:
+            "Process liveness, database reachability, worker heartbeat, queue depth, outbox backlog and database pool counts. Does not certify edge admission readiness.",
+          security: authHeader,
+          responses: {
+            200: responses("Operational health", {
+              type: "object",
+              required: [
+                "process",
+                "database",
+                "bookingWorker",
+                "admission",
+                "outbox",
+                "queueDepth",
+                "soldOutSales",
+                "databasePool",
+              ],
+              properties: {
+                process: { type: "string", enum: ["alive"] },
+                database: { type: "string", enum: ["reachable", "unavailable"] },
+                bookingWorker: { type: "object" },
+                admission: { type: "object" },
+                outbox: { type: "object" },
+                queueDepth: { type: "integer" },
+                soldOutSales: { type: "integer" },
+                databasePool: { type: "object" },
+              },
+            }),
+            401: err,
+            403: err,
+          },
         },
       },
       "/api/events/{id}/book": {

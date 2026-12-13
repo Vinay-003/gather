@@ -6,6 +6,8 @@ import pino, { type Logger } from "pino";
 import type { Config } from "./config/env.js";
 import type { Pool } from "./infrastructure/db/pool.js";
 import { asyncHandler, errorMiddleware, notFoundMiddleware } from "./shared/http.js";
+import { authenticate, requireRole } from "./shared/auth.js";
+import { parseUuidParam } from "./shared/validate.js";
 import { createAuthRouter } from "./modules/auth/routes.js";
 import { createEventsRouter } from "./modules/events/routes.js";
 import { createBookingsRouter } from "./modules/bookings/routes.js";
@@ -21,7 +23,11 @@ import { z } from "zod";
 import { withTransaction } from "./infrastructure/db/pool.js";
 import { claimInternalNonce } from "./infrastructure/db/internal-nonce.js";
 import { admitBookingRequestInTransaction } from "./modules/booking-queue/admission-repository.js";
-import { recordSaleTransitionFenceInTransaction } from "./modules/booking-queue/sale-transition.js";
+import {
+  beginSaleTransition,
+  finalizeSaleTransitionInTransaction,
+  recordSaleTransitionFenceInTransaction,
+} from "./modules/booking-queue/sale-transition.js";
 import { AppError } from "./shared/errors.js";
 
 export interface AppDeps {
@@ -55,7 +61,12 @@ export function createApp(deps: AppDeps): Express {
     next();
   });
   app.post(
-    ["/internal/booking-requests/admit", "/internal/sales/authority", "/internal/sales/transitions/fence"],
+    [
+      "/internal/booking-requests/admit",
+      "/internal/sales/authority",
+      "/internal/sales/transitions/fence",
+      "/internal/sales/transitions/finalize",
+    ],
     (_req, _res, next) => {
       if (!config.highDemandBookingEnabled || !config.internalAdmissionKeys.length)
         return next(AppError.notFound());
@@ -88,6 +99,7 @@ export function createApp(deps: AppDeps): Express {
           "/internal/booking-requests/admit",
           "/internal/sales/authority",
           "/internal/sales/transitions/fence",
+          "/internal/sales/transitions/finalize",
         ].includes(target)
       )
         throw AppError.unauthorized();
@@ -136,6 +148,27 @@ export function createApp(deps: AppDeps): Express {
             .safeParse(body);
           if (!proof.success) throw AppError.validation("Invalid transition fence proof");
           return recordSaleTransitionFenceInTransaction(client, proof.data);
+        }
+        if (target === "/internal/sales/transitions/finalize") {
+          const finalize = z
+            .strictObject({
+              eventId: z.uuid(),
+              saleGeneration: z.uuid(),
+              transitionId: z.uuid(),
+              nextSale: z.strictObject({
+                saleGeneration: z.uuid(),
+                bookingMode: z.enum(["DIRECT", "QUEUED"]),
+                queuePolicy: z.enum(["FIFO", "RANDOMIZED_PREQUEUE_FIFO"]),
+                waitingRoomOpensAt: z.iso.datetime().nullable(),
+                saleOpensAt: z.iso.datetime().nullable(),
+                saleClosesAt: z.iso.datetime().nullable(),
+                maxTicketsPerUser: z.number().int().min(1).max(1_000_000),
+                admissionBatchSize: z.number().int().min(1).max(100),
+              }),
+            })
+            .safeParse(body);
+          if (!finalize.success) throw AppError.validation("Invalid successor sale configuration");
+          return finalizeSaleTransitionInTransaction(client, finalize.data);
         }
         const identity = z.strictObject({ eventId: z.uuid(), saleGeneration: z.uuid() }).safeParse(body);
         if (!identity.success) throw AppError.validation("Invalid sale identity");
@@ -215,9 +248,71 @@ export function createApp(deps: AppDeps): Express {
   const eventsService = new EventsService(eventsRepo, bookingsRepo, logger);
   const bookingsService = new BookingsService(bookingsRepo, eventsRepo, logger);
 
+  app.post(
+    "/api/admin/events/:id/sale-transition",
+    authenticate(config, authRepo),
+    requireRole("ADMIN"),
+    asyncHandler(async (req, res) => {
+      const eventId = parseUuidParam(req.params.id);
+      const input = z.strictObject({ saleGeneration: z.uuid(), transitionId: z.uuid() }).safeParse(req.body);
+      if (!input.success) throw AppError.validation("Invalid sale transition identity");
+      const transition = await beginSaleTransition(pool, { eventId, ...input.data });
+      res.status(202).json(transition);
+    }),
+  );
+
   app.use("/api/auth", createAuthRouter({ authService, authRepo, config, logger }));
   app.use("/api", createEventsRouter({ eventsService, bookingsService, authService, authRepo, config }));
   app.use("/api", createBookingsRouter({ bookingsService, authService, authRepo, config }));
+
+  app.get(
+    "/api/admin/operations/health",
+    authenticate(config, authRepo),
+    requireRole("ADMIN"),
+    asyncHandler(async (_req, res) => {
+      const [database, worker, queue, outbox, soldOut] = await Promise.all([
+        pool.query("SELECT 1"),
+        pool.query<{ healthy: boolean; last_heartbeat_seconds: number | null }>(
+          `SELECT EXISTS(SELECT 1 FROM booking_worker_heartbeats WHERE expires_at > clock_timestamp()) AS healthy,
+            (SELECT GREATEST(0,extract(epoch FROM clock_timestamp()-max(expires_at-interval '90 seconds')))::int
+             FROM booking_worker_heartbeats) AS last_heartbeat_seconds`,
+        ),
+        pool.query<{ depth: number }>(
+          "SELECT count(*)::int AS depth FROM booking_requests WHERE status IN ('PENDING','PROCESSING','RETRY_PENDING')",
+        ),
+        pool.query<{ backlog: number; oldest_seconds: number | null }>(
+          `SELECT count(*)::int AS backlog,
+             (extract(epoch FROM clock_timestamp()-min(created_at)))::int AS oldest_seconds
+           FROM booking_outbox WHERE delivered_at IS NULL`,
+        ),
+        pool.query<{ count: number }>(
+          "SELECT count(*)::int AS count FROM event_sales WHERE is_current AND sale_status='SOLD_OUT'",
+        ),
+      ]);
+      const workerHealthy = worker.rows[0]!.healthy;
+      res.status(200).json({
+        process: "alive",
+        database: database.rowCount === 1 ? "reachable" : "unavailable",
+        bookingWorker: {
+          enabled: config.highDemandBookingEnabled && config.bookingWorkerEnabled,
+          healthy: workerHealthy,
+          lastHeartbeatSeconds: worker.rows[0]!.last_heartbeat_seconds,
+        },
+        admission: {
+          enabled: false,
+          reason: "AUTOMATIC_ADMISSION_NOT_ENABLED",
+        },
+        outbox: {
+          enabled: config.highDemandBookingEnabled && config.outboxDispatcherEnabled,
+          backlog: outbox.rows[0]!.backlog,
+          oldestSeconds: outbox.rows[0]!.oldest_seconds,
+        },
+        queueDepth: queue.rows[0]!.depth,
+        soldOutSales: soldOut.rows[0]!.count,
+        databasePool: { total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount },
+      });
+    }),
+  );
 
   const openapi = createOpenApi(config);
   app.get("/api/openapi.json", (_req, res) => res.json(openapi));

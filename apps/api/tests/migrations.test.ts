@@ -29,6 +29,7 @@ it("rolls back an incomplete migration and records it only after a successful re
       "0005_sale_transition.sql",
       "0006_booking_worker_heartbeat.sql",
       "0008_sale_transition_fence.sql",
+      "0009_sale_transition_successor.sql",
     ]);
     expect(await runMigrations(pool)).toEqual([]);
     expect((await pool.query("SELECT version FROM schema_migrations ORDER BY version")).rows).toEqual([
@@ -39,6 +40,7 @@ it("rolls back an incomplete migration and records it only after a successful re
       { version: "0005_sale_transition.sql" },
       { version: "0006_booking_worker_heartbeat.sql" },
       { version: "0008_sale_transition_fence.sql" },
+      { version: "0009_sale_transition_successor.sql" },
     ]);
   } finally {
     try {
@@ -92,6 +94,7 @@ it("adds high-demand tables to a populated baseline and preserves inventory and 
       "0005_sale_transition.sql",
       "0006_booking_worker_heartbeat.sql",
       "0008_sale_transition_fence.sql",
+      "0009_sale_transition_successor.sql",
     ]);
     expect(await runMigrations(pool)).toEqual([]);
     expect((await pool.query("SELECT id, available_seats FROM events")).rows).toEqual([
