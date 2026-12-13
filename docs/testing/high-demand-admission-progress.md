@@ -28,7 +28,7 @@ after a deliberately lost acknowledgment, a retry preserved the same confirmed
 booking and marked the message delivered. This was not an end-to-end booking
 test. A worker fairness regression also verified that 32 locked sales do not
 indefinitely hide a later eligible sale. Automatic admission, sale transition
-fencing and the full browser journey remain incomplete.
+fencing and the full queued booking result journey remain incomplete.
 
 On 13 December, the API suite passed 121 tests (including fresh and populated
 migration paths), the edge Worker suite passed 38 tests, the web component suite
