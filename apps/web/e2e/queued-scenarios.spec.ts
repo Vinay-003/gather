@@ -28,6 +28,40 @@ async function joinOneTicket(page: Page) {
   await expect(page.getByRole("heading", { name: "Your waiting room" })).toBeVisible();
 }
 
+test("a delayed sold-out grant cannot reject after cancellation restocks PostgreSQL", async ({
+  browser,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const firstContext = await browser.newContext();
+  const secondContext = await browser.newContext();
+  try {
+    const first = await firstContext.newPage();
+    const second = await secondContext.newPage();
+    await register(first, "Barrier First", `barrier-first-${stamp}@gather.test`);
+    await joinOneTicket(first);
+    await register(second, "Barrier Second", `barrier-second-${stamp}@gather.test`);
+    await joinOneTicket(second);
+    await expect(first.getByText("Booking confirmed")).toBeVisible({ timeout: 120_000 });
+    await first.getByRole("link", { name: "View your bookings" }).click();
+    await expect
+      .poll(async () => (await (await request.get("http://127.0.0.1:4010/__test/blocked")).json()).blocked, {
+        timeout: 120_000,
+      })
+      .toBe(true);
+    await first.getByRole("button", { name: "Cancel booking" }).click();
+    await first.getByRole("button", { name: "Yes, cancel booking" }).click();
+    await expect(first.getByText("Cancelled")).toBeVisible();
+    await request.post("http://127.0.0.1:4010/__test/release");
+    await expect(second.getByText("Booking confirmed")).toBeVisible({ timeout: 180_000 });
+    await expect(second.getByText("Request could not be completed")).toHaveCount(0);
+  } finally {
+    await request.post("http://127.0.0.1:4010/__test/release").catch(() => {});
+    await firstContext.close();
+    await secondContext.close();
+  }
+});
+
 test("two browser contexts competing for the last ticket follow FIFO queue priority", async ({ browser }) => {
   test.setTimeout(180_000);
   const firstContext = await browser.newContext();

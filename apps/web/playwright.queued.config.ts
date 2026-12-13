@@ -17,6 +17,7 @@ const outboxEnabled = process.env.QUEUED_E2E_OUTBOX_ENABLED ?? "true";
 if (!["true", "false"].includes(outboxEnabled))
   throw new Error("QUEUED_E2E_OUTBOX_ENABLED must be true or false");
 const queuedSpec = process.env.QUEUED_E2E_SPEC ?? "queued-flow.spec.ts";
+const grantBarrier = process.env.QUEUED_E2E_GRANT_BARRIER === "true";
 
 const apiEnv = {
   DATABASE_URL: testDbUrl,
@@ -43,6 +44,17 @@ export default defineConfig({
   globalSetup: "./e2e/queued-global-setup.ts",
   use: { baseURL: "http://localhost:4173", trace: "retain-on-failure" },
   webServer: [
+    ...(grantBarrier
+      ? [
+          {
+            command: "node e2e/grant-barrier.mjs",
+            cwd: join(root, "apps/web"),
+            url: "http://127.0.0.1:4010/__test/blocked",
+            reuseExistingServer: false,
+            timeout: 30_000,
+          },
+        ]
+      : []),
     {
       command: "corepack pnpm exec tsx src/server.ts",
       cwd: join(root, "apps/api"),
@@ -52,7 +64,7 @@ export default defineConfig({
       env: apiEnv,
     },
     {
-      command: `corepack pnpm exec wrangler dev --ip 127.0.0.1 --port 8809 --persist-to ${persistenceDir} --var LOCAL_DEVELOPMENT:true --var BACKEND_ORIGIN:http://127.0.0.1:4000 --var FRONTEND_ORIGIN:http://localhost:4173 --var JWT_SECRET:e2e-test-secret-for-local-runs-only-32bytes --var JWT_ISSUER:gather --var JWT_AUDIENCE:gather-web --var HIGH_DEMAND_BOOKING_ENABLED:true --var ADMISSION_ALARM_ENABLED:true --var INTERNAL_ADMISSION_KEYS:${queuedEdgeKey} --var INTERNAL_RESULT_KEYS:${queuedResultKey} --var TURNSTILE_ENABLED:false --var RATE_LIMIT_ENABLED:false`,
+      command: `corepack pnpm exec wrangler dev --ip 127.0.0.1 --port 8809 --persist-to ${persistenceDir} --var LOCAL_DEVELOPMENT:true --var BACKEND_ORIGIN:http://127.0.0.1:${grantBarrier ? 4010 : 4000} --var FRONTEND_ORIGIN:http://localhost:4173 --var JWT_SECRET:e2e-test-secret-for-local-runs-only-32bytes --var JWT_ISSUER:gather --var JWT_AUDIENCE:gather-web --var HIGH_DEMAND_BOOKING_ENABLED:true --var ADMISSION_ALARM_ENABLED:true --var INTERNAL_ADMISSION_KEYS:${queuedEdgeKey} --var INTERNAL_RESULT_KEYS:${queuedResultKey} --var TURNSTILE_ENABLED:false --var RATE_LIMIT_ENABLED:false`,
       cwd: join(root, "apps/edge"),
       url: "http://localhost:8809/health/live",
       reuseExistingServer: false,

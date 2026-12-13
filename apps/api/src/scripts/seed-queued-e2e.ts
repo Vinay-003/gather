@@ -41,6 +41,10 @@ try {
     eventId,
     saleGeneration,
   ]);
+  await pool.query("DELETE FROM sold_out_rejection_grants WHERE event_id=$1 AND sale_generation=$2", [
+    eventId,
+    saleGeneration,
+  ]);
   await pool.query("DELETE FROM internal_request_nonces");
   // A finalized transition may have left a successor generation current;
   // clear it before marking the fixture generation current again.
