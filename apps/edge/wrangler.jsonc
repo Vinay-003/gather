@@ -8,7 +8,8 @@
   "vars": {
     "RATE_LIMIT_ENABLED": "false",
     "HIGH_DEMAND_BOOKING_ENABLED": "false",
-    "TURNSTILE_ENABLED": "false"
+    "TURNSTILE_ENABLED": "false",
+    "ADMISSION_ALARM_ENABLED": "false"
   },
   "durable_objects": { "bindings": [{ "name": "WAITING_ROOM", "class_name": "WaitingRoom" }] },
   "migrations": [{ "tag": "waiting-room-v1", "new_sqlite_classes": ["WaitingRoom"] }],

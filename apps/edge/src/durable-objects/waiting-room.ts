@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { armAdmissionWakeup } from "./alarm.js";
 import {
   type AdmissionRequest,
   admissionResponseSchema,
@@ -123,8 +124,11 @@ async function hashPayload(input: WaitingRoomJoinInput): Promise<string> {
 
 /** Internal RPC object. Only trusted Worker handlers may supply authoritative sale data. */
 export class WaitingRoom extends DurableObject {
+  #admissionAlarmEnabled: boolean;
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
+    this.#admissionAlarmEnabled =
+      (env as Cloudflare.Env & { ADMISSION_ALARM_ENABLED?: string }).ADMISSION_ALARM_ENABLED === "true";
     ctx.storage.transactionSync(() => {
       ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS admission_state (
@@ -371,6 +375,9 @@ export class WaitingRoom extends DurableObject {
       return { kind: "sale_mismatch" };
     // Hash before opening the synchronous SQLite transaction.
     const hash = await hashPayload(intent);
+    // Arm first; if process termination follows before SQLite commits, the
+    // alarm is harmless. The opposite ordering could strand an accepted entry.
+    await armAdmissionWakeup(this.ctx.storage, this.#admissionAlarmEnabled, Date.now() + 60_000);
     const result = this.ctx.storage.transactionSync<WaitingRoomJoinResult>(() => {
       const existing = this.findJoin(intent);
       if (existing.kind !== "missing") return existing;
@@ -415,6 +422,12 @@ export class WaitingRoom extends DurableObject {
     });
     if (result.kind === "entry" && result.created) await this.ctx.storage.sync();
     return result;
+  }
+
+  /** Advisory wake only. Delivery remains fail-closed until trusted scheduling is wired. */
+  async alarm(): Promise<void> {
+    // Cloudflare clears the one-shot alarm before invoking this handler.
+    // Do not poll or re-arm without a verified sale, worker readiness and fence.
   }
 
   // Internal scaffolding. The eventual scheduler must establish readiness

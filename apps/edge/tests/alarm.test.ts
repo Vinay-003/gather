@@ -5,7 +5,12 @@ describe("durable admission wakeup", () => {
   it("does not arm while disabled", async () => {
     let set = false;
     await armAdmissionWakeup(
-      { getAlarm: async () => null, setAlarm: async () => { set = true; } },
+      {
+        getAlarm: async () => null,
+        setAlarm: async () => {
+          set = true;
+        },
+      },
       false,
       Date.now() + 60_000,
     );
@@ -18,7 +23,10 @@ describe("durable admission wakeup", () => {
     let calls = 0;
     const storage = {
       getAlarm: async () => current,
-      setAlarm: async (when: number | Date) => { current = Number(when); calls++; },
+      setAlarm: async (when: number | Date) => {
+        current = Number(when);
+        calls++;
+      },
     };
     await armAdmissionWakeup(storage, true, target);
     expect(current).toBe(target);
