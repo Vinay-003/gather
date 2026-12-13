@@ -29,3 +29,10 @@ booking and marked the message delivered. This was not an end-to-end booking
 test. A worker fairness regression also verified that 32 locked sales do not
 indefinitely hide a later eligible sale. Automatic admission, sale transition
 fencing and the full browser journey remain incomplete.
+
+On 13 December, the API suite passed 121 tests (including fresh and populated
+migration paths), the edge Worker suite passed 38 tests, the web component suite
+passed 10 tests, and 12 headed Chromium regression journeys passed. Workspace
+typecheck, lint and formatting passed. These browser journeys still exercise the
+existing direct booking flow; a full queued journey through UI, admission,
+execution and result notification has not yet been demonstrated.
