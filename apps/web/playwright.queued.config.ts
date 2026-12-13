@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const testDbUrl = testDatabaseUrl();
+const persistenceDir = `.wrangler-queued-e2e-${process.pid}-${Date.now()}`;
 export { testDbUrl };
 const apiEnv = {
   DATABASE_URL: testDbUrl,
@@ -34,8 +35,7 @@ export default defineConfig({
       env: apiEnv,
     },
     {
-      command:
-        "corepack pnpm exec wrangler dev --ip 127.0.0.1 --port 8809 --persist-to .wrangler-queued-e2e --var LOCAL_DEVELOPMENT:true --var BACKEND_ORIGIN:http://127.0.0.1:4000 --var FRONTEND_ORIGIN:http://localhost:4173 --var JWT_SECRET:e2e-test-secret-for-local-runs-only-32bytes --var JWT_ISSUER:gather --var JWT_AUDIENCE:gather-web --var HIGH_DEMAND_BOOKING_ENABLED:true --var TURNSTILE_ENABLED:false --var RATE_LIMIT_ENABLED:false",
+      command: `corepack pnpm exec wrangler dev --ip 127.0.0.1 --port 8809 --persist-to ${persistenceDir} --var LOCAL_DEVELOPMENT:true --var BACKEND_ORIGIN:http://127.0.0.1:4000 --var FRONTEND_ORIGIN:http://localhost:4173 --var JWT_SECRET:e2e-test-secret-for-local-runs-only-32bytes --var JWT_ISSUER:gather --var JWT_AUDIENCE:gather-web --var HIGH_DEMAND_BOOKING_ENABLED:true --var TURNSTILE_ENABLED:false --var RATE_LIMIT_ENABLED:false`,
       cwd: join(root, "apps/edge"),
       url: "http://localhost:8809/health/live",
       reuseExistingServer: false,
