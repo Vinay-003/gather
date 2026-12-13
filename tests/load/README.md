@@ -1,5 +1,15 @@
 # Local k6 workloads
 
+`gather-sale.js` exercises a full queued sale against loopback services. Set
+`EVENT_ID` for a disposable sale and `TOKENS_FILE` to a JSON array containing at
+least `USERS` distinct disposable bearer tokens (default 300). Each user joins
+once and polls to confirmation, rejection or `MAX_POLLS`; `WORKLOAD=mixed` adds
+catalogue reads. Set `VUS`, `POLL_SECONDS`, `MAX_POLLS` and `MAX_DURATION` for
+the scenario. Check `sale_confirmed`, `sale_rejected`, `sale_unresolved`,
+`sale_rate_limited`, latency and the database inventory invariant after each
+run. This workload creates real bookings, so use isolated data. Its full-stack
+execution remains unverified; k6 script inspection alone is not a capacity result.
+
 `gather-queue.js` accepts `WORKLOAD=discovery|join|status`. It uses a constant
 arrival rate, tracks 2xx, 429 and 5xx responses, and records operation latency.
 The script rejects non-loopback `BASE_URL` values. Start with `discovery`; join
