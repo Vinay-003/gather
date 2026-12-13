@@ -6,6 +6,7 @@ import { LoginPage } from "../features/auth/LoginPage.js";
 import { RegisterPage } from "../features/auth/RegisterPage.js";
 import { DiscoverPage } from "../features/events/DiscoverPage.js";
 import { EventDetailPage } from "../features/events/EventDetailPage.js";
+import { WaitingRoomPage } from "../features/events/WaitingRoomPage.js";
 import { MyBookingsPage } from "../features/bookings/MyBookingsPage.js";
 import { AdminEventsPage } from "../features/admin/AdminEventsPage.js";
 import { EventFormPage } from "../features/admin/EventFormPage.js";
@@ -41,6 +42,14 @@ export function App() {
             element={
               <ProtectedRoute>
                 <EventDetailPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/events/:id/waiting-room"
+            element={
+              <ProtectedRoute>
+                <WaitingRoomPage />
               </ProtectedRoute>
             }
           />

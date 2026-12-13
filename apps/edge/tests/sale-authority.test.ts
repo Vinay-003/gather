@@ -32,7 +32,7 @@ it("authenticates authority requests and rejects stale, malformed or unavailable
         { keys: [key], now: Math.floor(Date.now() / 1000) },
       ),
     ).not.toBeNull();
-    return Response.json({ sale, inventoryAvailable: true });
+    return Response.json({ sale, inventoryAvailable: true, backendHealthy: true });
   };
   const options = {
     eventId: sale.eventId,
@@ -41,7 +41,7 @@ it("authenticates authority requests and rejects stale, malformed or unavailable
     key,
     forward,
   };
-  expect(await fetchSaleAuthority(options)).toEqual({ sale, inventoryAvailable: true });
+  expect(await fetchSaleAuthority(options)).toEqual({ sale, inventoryAvailable: true, backendHealthy: true });
   expect(await fetchSaleAuthority({ ...options, saleGeneration: crypto.randomUUID() })).toBeNull();
   expect(
     await fetchSaleAuthority({

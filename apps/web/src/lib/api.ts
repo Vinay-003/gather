@@ -8,6 +8,9 @@ import type {
   RegisterInput,
   UpdateEventInput,
   UserDto,
+  SaleConfig,
+  WaitingRoomStatus,
+  WaitingRoomJoin,
 } from "@gather/contracts";
 
 const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "http://localhost:4000";
@@ -153,6 +156,13 @@ export const api = {
     request<Paginated<EventDto>>(`/api/events${qs({ page, pageSize })}`),
   searchEvents: (params: SearchParams) => request<Paginated<EventDto>>(`/api/events/search${qs(params)}`),
   getEvent: (id: string) => request<EventDto>(`/api/events/${id}`),
+  getSale: (id: string) => request<SaleConfig>(`/api/events/${id}/sale`),
+  waitingStatus: (id: string) => request<WaitingRoomStatus>(`/api/events/${id}/waiting-room/me`),
+  joinWaitingRoom: (id: string, input: WaitingRoomJoin) =>
+    request<WaitingRoomStatus>(`/api/events/${id}/waiting-room/join`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   createEvent: (input: CreateEventInput) =>
     request<EventDto>("/api/events", { method: "POST", body: JSON.stringify(input) }),
   updateEvent: (id: string, input: UpdateEventInput) =>

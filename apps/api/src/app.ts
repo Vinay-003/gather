@@ -147,7 +147,11 @@ export function createApp(deps: AppDeps): Express {
         const row = result.rows[0];
         if (!row || row.sale_generation !== identity.data.saleGeneration.toLowerCase())
           throw AppError.conflict("SALE_GENERATION_MISMATCH", "The sale has changed");
+        const health = await client.query<{ healthy: boolean }>(
+          "SELECT EXISTS(SELECT 1 FROM booking_worker_heartbeats WHERE expires_at > clock_timestamp()) AS healthy",
+        );
         return {
+          backendHealthy: health.rows[0]!.healthy,
           sale: saleConfigSchema.parse({
             eventId: row.event_id,
             saleGeneration: row.sale_generation,

@@ -40,10 +40,27 @@ export async function runBookingWorkerCycle(
 export function startBookingWorker(pool: Pool, enabled: boolean, onError: (error: unknown) => void) {
   const owner = `booking-${randomUUID()}`;
   const state = { offset: 0 };
-  return startWorkerLoop({
+  const loop = startWorkerLoop({
     enabled,
     concurrency: 2,
-    run: () => runBookingWorkerCycle(pool, owner, state),
+    run: async () => {
+      const worked = await runBookingWorkerCycle(pool, owner, state);
+      await pool.query(
+        `INSERT INTO booking_worker_heartbeats(worker_id,expires_at)
+        VALUES ($1,clock_timestamp()+interval '90 seconds')
+        ON CONFLICT (worker_id) DO UPDATE SET expires_at=EXCLUDED.expires_at`,
+        [owner],
+      );
+      await pool.query(`DELETE FROM booking_worker_heartbeats WHERE worker_id IN
+        (SELECT worker_id FROM booking_worker_heartbeats WHERE expires_at < clock_timestamp() LIMIT 100)`);
+      return worked;
+    },
     onError,
   });
+  return {
+    stop: async () => {
+      await loop.stop();
+      if (enabled) await pool.query("DELETE FROM booking_worker_heartbeats WHERE worker_id=$1", [owner]);
+    },
+  };
 }

@@ -13,7 +13,7 @@ export async function fetchSaleAuthority(options: {
   key: InternalSigningKey;
   forward: (request: Request) => Promise<Response>;
   timeoutMs?: number;
-}): Promise<{ sale: SaleConfig; inventoryAvailable: boolean } | null> {
+}): Promise<{ sale: SaleConfig; inventoryAvailable: boolean; backendHealthy: boolean } | null> {
   const origin = new URL(options.origin);
   if (
     origin.protocol !== "https:" ||
@@ -85,8 +85,9 @@ export async function fetchSaleAuthority(options: {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     const record = value as Record<string, unknown>;
     if (
-      Object.keys(record).sort().join(",") !== "inventoryAvailable,sale" ||
-      typeof record.inventoryAvailable !== "boolean"
+      Object.keys(record).sort().join(",") !== "backendHealthy,inventoryAvailable,sale" ||
+      typeof record.inventoryAvailable !== "boolean" ||
+      typeof record.backendHealthy !== "boolean"
     )
       return null;
     const sale = saleConfigSchema.safeParse(record.sale);
@@ -96,7 +97,11 @@ export async function fetchSaleAuthority(options: {
       sale.data.saleGeneration.toLowerCase() !== options.saleGeneration.toLowerCase()
     )
       return null;
-    return { sale: sale.data, inventoryAvailable: record.inventoryAvailable };
+    return {
+      sale: sale.data,
+      inventoryAvailable: record.inventoryAvailable,
+      backendHealthy: record.backendHealthy,
+    };
   } catch {
     return null;
   } finally {
