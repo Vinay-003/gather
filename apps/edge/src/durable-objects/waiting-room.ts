@@ -7,6 +7,8 @@ import {
   uuidSchema,
   type WaitingRoomStatus,
   waitingRoomJoinSchema,
+  queueResultNotificationSchema,
+  type QueueResultNotification,
 } from "@gather/contracts";
 
 export interface WaitingRoomEntryIdentity {
@@ -54,8 +56,9 @@ type EntryRow = {
   id: string;
   requested_quantity: number;
   sequence_number: number;
-  status: "WAITING" | "ADMITTING" | "ADMITTED";
+  status: "WAITING" | "ADMITTING" | "ADMITTED" | "CONFIRMED" | "REJECTED";
   booking_request_id: string | null;
+  result_payload?: string | null;
 };
 type AdmissionRow = EntryRow & { user_id: string; payload_hash: string; admission_id: string | null };
 type StateRow = { next_sequence: number; admission_cursor: number };
@@ -153,6 +156,10 @@ export class WaitingRoom extends DurableObject {
         CREATE INDEX IF NOT EXISTS waiting_entries_outstanding_idx
           ON waiting_entries(sequence_number)
           WHERE status IN ('ADMITTING', 'ADMITTED', 'PROCESSING');
+        CREATE TABLE IF NOT EXISTS result_receipts (
+          id TEXT PRIMARY KEY, entry_id TEXT NOT NULL UNIQUE REFERENCES waiting_entries(id), payload TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS result_nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
       `);
     });
   }
@@ -164,8 +171,9 @@ export class WaitingRoom extends DurableObject {
   #rowFor(userId: string): EntryRow | undefined {
     return this.ctx.storage.sql
       .exec<EntryRow>(
-        `SELECT w.id, w.requested_quantity, w.sequence_number, w.status, d.booking_request_id
+        `SELECT w.id, w.requested_quantity, w.sequence_number, w.status, d.booking_request_id, r.payload AS result_payload
          FROM waiting_entries w LEFT JOIN admission_deliveries d ON d.waiting_entry_id = w.id
+         LEFT JOIN result_receipts r ON r.entry_id = w.id
          WHERE w.user_id = ?`,
         userId,
       )
@@ -179,6 +187,23 @@ export class WaitingRoom extends DurableObject {
   }
 
   #status(identity: WaitingRoomEntryIdentity, row: EntryRow): WaitingRoomStatus {
+    if ((row.status === "CONFIRMED" || row.status === "REJECTED") && row.result_payload) {
+      const result = queueResultNotificationSchema.parse(JSON.parse(row.result_payload));
+      if (result.type !== "BOOKING_CONFIRMED" && result.type !== "BOOKING_REJECTED")
+        throw new Error("Invalid result receipt");
+      const base = {
+        eventId: identity.eventId,
+        saleGeneration: identity.saleGeneration,
+        entryId: row.id,
+        requestedQuantity: row.requested_quantity,
+        position: null,
+        bookingRequestId: result.bookingRequestId,
+        pollAfterMs: null,
+      };
+      return result.type === "BOOKING_CONFIRMED"
+        ? { ...base, status: "CONFIRMED", bookingId: result.bookingId, failureCode: null }
+        : { ...base, status: "REJECTED", bookingId: null, failureCode: result.failureCode };
+    }
     const position = Math.max(1, row.sequence_number - this.#state().admission_cursor);
     const base = {
       eventId: identity.eventId,
@@ -196,6 +221,87 @@ export class WaitingRoom extends DurableObject {
       return { ...base, status: row.status, position, bookingRequestId: null };
     }
     throw new Error("Waiting-room entry has an unsupported admission state");
+  }
+
+  /** Invoked only after the gateway verifies the signature and timestamp. */
+  async receiveResult(
+    raw: QueueResultNotification,
+    nonce: string,
+    timestamp: number,
+  ): Promise<{ kind: "applied" | "duplicate" | "replay" | "conflict" }> {
+    const parsed = queueResultNotificationSchema.safeParse(raw);
+    if (
+      !parsed.success ||
+      !uuidSchema.safeParse(nonce).success ||
+      !Number.isSafeInteger(timestamp) ||
+      Math.abs(Math.floor(Date.now() / 1000) - timestamp) > 60 ||
+      this.ctx.id.name !== waitingRoomName(parsed.data.eventId, parsed.data.saleGeneration)
+    )
+      return { kind: "conflict" };
+    const result = parsed.data;
+    if (result.type !== "BOOKING_CONFIRMED" && result.type !== "BOOKING_REJECTED")
+      return { kind: "conflict" };
+    const payload = JSON.stringify(result);
+    const outcome = this.ctx.storage.transactionSync(
+      (): { kind: "applied" | "duplicate" | "replay" | "conflict" } => {
+        const sql = this.ctx.storage.sql;
+        sql.exec(
+          "DELETE FROM result_nonces WHERE nonce IN (SELECT nonce FROM result_nonces WHERE expires_at < ? LIMIT 100)",
+          Date.now(),
+        );
+        if (sql.exec("SELECT nonce FROM result_nonces WHERE nonce=?", nonce).toArray().length)
+          return { kind: "replay" };
+        sql.exec("INSERT INTO result_nonces(nonce,expires_at) VALUES(?,?)", nonce, (timestamp + 121) * 1000);
+        const existing = sql
+          .exec<{ payload: string }>("SELECT payload FROM result_receipts WHERE id=?", result.id)
+          .toArray()[0];
+        if (existing) return { kind: existing.payload === payload ? "duplicate" : "conflict" };
+        const row = sql
+          .exec<{ status: string; booking_request_id: string | null; sequence_number: number }>(
+            `SELECT w.status,w.sequence_number,d.booking_request_id FROM waiting_entries w JOIN admission_deliveries d ON d.waiting_entry_id=w.id WHERE w.id=? AND d.admission_id=?`,
+            result.entryId,
+            result.admissionId,
+          )
+          .toArray()[0];
+        if (
+          !row ||
+          (row.status !== "ADMITTING" && row.status !== "ADMITTED") ||
+          (row.booking_request_id && row.booking_request_id !== result.bookingRequestId)
+        )
+          return { kind: "conflict" };
+        if (row.status === "ADMITTING") {
+          if (
+            row.sequence_number !== this.#state().admission_cursor + 1 ||
+            sql
+              .exec("SELECT 1 FROM admission_deliveries WHERE booking_request_id=?", result.bookingRequestId)
+              .toArray().length
+          )
+            return { kind: "conflict" };
+          sql.exec(
+            "UPDATE admission_deliveries SET booking_request_id=?, acknowledged_at=? WHERE admission_id=?",
+            result.bookingRequestId,
+            Date.now(),
+            result.admissionId,
+          );
+          sql.exec("UPDATE admission_state SET admission_cursor=? WHERE id=1", row.sequence_number);
+        }
+        sql.exec(
+          "INSERT INTO result_receipts(id,entry_id,payload) VALUES(?,?,?)",
+          result.id,
+          result.entryId,
+          payload,
+        );
+        sql.exec(
+          "UPDATE waiting_entries SET status=?, updated_at=? WHERE id=?",
+          result.type === "BOOKING_CONFIRMED" ? "CONFIRMED" : "REJECTED",
+          Date.now(),
+          result.entryId,
+        );
+        return { kind: "applied" };
+      },
+    );
+    await this.ctx.storage.sync();
+    return outcome;
   }
 
   getEntry(input: WaitingRoomEntryIdentity): WaitingRoomStatus | null {
