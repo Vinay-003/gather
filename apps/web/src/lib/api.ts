@@ -9,6 +9,8 @@ import type {
   UpdateEventInput,
   UserDto,
   SaleConfig,
+  AdminSaleUpsert,
+  QueueMetrics,
   WaitingRoomStatus,
   WaitingRoomJoin,
 } from "@gather/contracts";
@@ -157,6 +159,25 @@ export const api = {
   searchEvents: (params: SearchParams) => request<Paginated<EventDto>>(`/api/events/search${qs(params)}`),
   getEvent: (id: string) => request<EventDto>(`/api/events/${id}`),
   getSale: (id: string) => request<SaleConfig>(`/api/events/${id}/sale`),
+  getAdminSale: (id: string) => request<SaleConfig>(`/api/admin/events/${id}/sale`),
+  updateAdminSale: (id: string, input: AdminSaleUpsert) =>
+    request<SaleConfig>(`/api/admin/events/${id}/sale`, { method: "PUT", body: JSON.stringify(input) }),
+  openSale: (id: string, saleGeneration: string) =>
+    request<SaleConfig>(`/api/admin/events/${id}/sale/open`, {
+      method: "POST",
+      body: JSON.stringify({ saleGeneration }),
+    }),
+  closeSale: (id: string, saleGeneration: string) =>
+    request<SaleConfig>(`/api/admin/events/${id}/sale/close`, {
+      method: "POST",
+      body: JSON.stringify({ saleGeneration }),
+    }),
+  beginSaleTransition: (id: string, input: { saleGeneration: string; transitionId: string }) =>
+    request<{ eventId: string; saleGeneration: string; transitionId: string }>(
+      `/api/admin/events/${id}/sale-transition`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+  queueMetrics: (id: string) => request<QueueMetrics>(`/api/admin/events/${id}/queue-metrics`),
   waitingStatus: (id: string) => request<WaitingRoomStatus>(`/api/events/${id}/waiting-room/me`),
   joinWaitingRoom: (id: string, input: WaitingRoomJoin) =>
     request<WaitingRoomStatus>(`/api/events/${id}/waiting-room/join`, {

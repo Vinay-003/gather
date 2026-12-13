@@ -10,6 +10,8 @@ import {
   waitingRoomJoinSchema,
   waitingRoomStatusSchema,
   saleTransitionRequestSchema,
+  adminSaleUpsertSchema,
+  saleGenerationRequestSchema,
   queueResultNotificationSchema,
   verifyInternalRequest,
   type SaleConfig,
@@ -105,6 +107,8 @@ type BodySchema =
   | typeof registerSchema
   | typeof updateEventSchema
   | typeof waitingRoomJoinSchema
+  | typeof adminSaleUpsertSchema
+  | typeof saleGenerationRequestSchema
   | typeof saleTransitionRequestSchema;
 
 interface Route {
@@ -134,6 +138,26 @@ const routes: Route[] = [
   },
   { pattern: /^\/api\/auth\/me$/, methods: { GET: null } },
   { pattern: /^\/api\/admin\/events$/, methods: { GET: null }, rateLimits: { GET: "admin-events" } },
+  {
+    pattern: /^\/api\/admin\/operations\/health$/,
+    methods: { GET: null },
+    rateLimits: { GET: "admin-events" },
+  },
+  {
+    pattern: /^\/api\/admin\/events\/([^/]+)\/sale$/,
+    methods: { GET: null, PUT: adminSaleUpsertSchema },
+    rateLimits: { GET: "admin-events", PUT: "admin-events" },
+  },
+  {
+    pattern: /^\/api\/admin\/events\/([^/]+)\/sale\/(?:open|close)$/,
+    methods: { POST: saleGenerationRequestSchema },
+    rateLimits: { POST: "admin-events" },
+  },
+  {
+    pattern: /^\/api\/admin\/events\/([^/]+)\/queue-metrics$/,
+    methods: { GET: null },
+    rateLimits: { GET: "admin-events" },
+  },
   {
     pattern: /^\/api\/admin\/events\/([^/]+)\/sale-transition$/,
     methods: {
