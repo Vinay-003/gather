@@ -7,6 +7,7 @@ import { executeClaim, recoverExecutionOutcome } from "../src/modules/booking-qu
 import { BookingsService } from "../src/modules/bookings/service.js";
 import { BookingsRepository } from "../src/modules/bookings/repository.js";
 import { EventsRepository } from "../src/modules/events/repository.js";
+import { beginSaleTransition } from "../src/modules/booking-queue/sale-transition.js";
 import pino from "pino";
 
 const pool = makePool(8);
@@ -64,6 +65,17 @@ it("returns paused work to delayed retry and recovers it after reopening", async
   if (!next) throw new Error("missing retry");
   expect(await executeClaim(pool, claim)).toBeNull();
   expect(await executeClaim(pool, next)).toMatchObject({ status: "CONFIRMED" });
+});
+
+it("executes accepted requests while a sale transition is paused and unfenced", async () => {
+  const transitionId = randomUUID();
+  await beginSaleTransition(pool, { eventId, saleGeneration, transitionId });
+  const claim = await claimNextForSale(pool, eventId, saleGeneration, "transition-worker", 30);
+  if (!claim) throw new Error("missing claim");
+  expect(await executeClaim(pool, claim)).toMatchObject({ status: "CONFIRMED" });
+  expect(
+    (await pool.query("SELECT status FROM booking_requests WHERE id=$1", [requestId])).rows[0],
+  ).toEqual({ status: "CONFIRMED" });
 });
 
 it("checks authoritative inventory for sold-out sales", async () => {
