@@ -52,6 +52,7 @@ export async function admitBookingRequestInTransaction(client: PoolClient, raw: 
     }>(
       `SELECT s.admission_cursor, s.max_tickets_per_user,
         (s.is_current AND s.booking_mode='QUEUED'
+          AND (s.sold_out_cutoff_sequence IS NULL OR $3 <= s.sold_out_cutoff_sequence)
           AND ((s.sale_status='SALE_OPEN' AND s.sale_opens_at <= clock_timestamp())
             OR s.sale_status IN ('CLOSED','SOLD_OUT')
             OR (s.sale_status='PAUSED' AND EXISTS (
@@ -59,7 +60,7 @@ export async function admitBookingRequestInTransaction(client: PoolClient, raw: 
                 AND t.sale_generation=s.sale_generation AND t.fenced_at IS NULL
             )))) AS eligible
         FROM event_sales s JOIN events e ON e.id=s.event_id WHERE s.event_id=$1 AND s.sale_generation=$2 FOR UPDATE OF s`,
-      [input.eventId, input.saleGeneration],
+      [input.eventId, input.saleGeneration, input.sequenceNumber],
     );
     const current = sale.rows[0];
     if (!current || !current.eligible) throw AppError.conflict("SALE_NOT_OPEN", "Sale is not open");

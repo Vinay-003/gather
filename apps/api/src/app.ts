@@ -13,6 +13,7 @@ import { AuthRepository } from "./modules/auth/repository.js";
 import { createAuthRouter } from "./modules/auth/routes.js";
 import { AuthService } from "./modules/auth/service.js";
 import { admitBookingRequestInTransaction } from "./modules/booking-queue/admission-repository.js";
+import { recordSoldOutCutoffIfDrained } from "./modules/booking-queue/inventory-signals.js";
 import {
   beginSaleTransition,
   finalizeSaleTransitionInTransaction,
@@ -216,9 +217,13 @@ export function createApp(deps: AppDeps): Express {
           max_tickets_per_user: number;
           admission_batch_size: number;
           transition_draining: boolean;
+          inventory_version: string;
+          sold_out_cutoff_sequence: string | null;
+          sold_out_inventory_version: string | null;
         }>(
           `SELECT event_id,sale_generation,booking_mode,queue_policy,sale_status,waiting_room_opens_at,
-                   sale_opens_at,sale_closes_at,max_tickets_per_user,admission_batch_size,
+                   sale_opens_at,sale_closes_at,max_tickets_per_user,admission_batch_size,inventory_version,
+                   sold_out_cutoff_sequence,sold_out_inventory_version,
                    (sale_status='PAUSED' AND EXISTS(SELECT 1 FROM sale_transitions t
                      WHERE t.event_id=event_sales.event_id AND t.sale_generation=event_sales.sale_generation
                        AND t.fenced_at IS NULL)) AS transition_draining
@@ -228,25 +233,40 @@ export function createApp(deps: AppDeps): Express {
         const row = result.rows[0];
         if (!row || row.sale_generation !== identity.data.saleGeneration.toLowerCase())
           throw AppError.conflict("SALE_GENERATION_MISMATCH", "The sale has changed");
+        // This snapshot is taken under the event lock: if it authoritatively
+        // observes zero seats, record the cutoff now so waiting entries beyond
+        // the admission high-water mark are never admitted individually.
+        const recorded = await recordSoldOutCutoffIfDrained(client, identity.data.eventId);
+        const soldOutCutoff = recorded
+          ? recorded
+          : row.sold_out_cutoff_sequence !== null && row.sold_out_inventory_version !== null
+            ? {
+                sequenceNumber: Number(row.sold_out_cutoff_sequence),
+                version: Number(row.sold_out_inventory_version),
+              }
+            : null;
         const health = await client.query<{ healthy: boolean }>(
           "SELECT EXISTS(SELECT 1 FROM booking_worker_heartbeats WHERE expires_at > clock_timestamp()) AS healthy",
         );
         return {
           backendHealthy: health.rows[0]!.healthy,
           transitionDraining: row.transition_draining,
+          inventoryAvailable: event.rows[0].available_seats > 0,
+          availableSeats: event.rows[0].available_seats,
+          inventoryVersion: recorded ? recorded.version : Number(row.inventory_version),
+          soldOutCutoff,
           sale: saleConfigSchema.parse({
             eventId: row.event_id,
             saleGeneration: row.sale_generation,
             bookingMode: row.booking_mode,
             queuePolicy: row.queue_policy,
-            saleStatus: row.sale_status,
+            saleStatus: recorded ? "SOLD_OUT" : row.sale_status,
             waitingRoomOpensAt: row.waiting_room_opens_at?.toISOString() ?? null,
             saleOpensAt: row.sale_opens_at?.toISOString() ?? null,
             saleClosesAt: row.sale_closes_at?.toISOString() ?? null,
             maxTicketsPerUser: row.max_tickets_per_user,
             admissionBatchSize: row.admission_batch_size,
           }),
-          inventoryAvailable: event.rows[0].available_seats > 0,
         };
       });
       res.status(200).json(outcome);

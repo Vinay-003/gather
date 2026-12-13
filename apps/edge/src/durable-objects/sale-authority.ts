@@ -23,6 +23,9 @@ export async function fetchSaleAuthority(options: {
   inventoryAvailable: boolean;
   backendHealthy: boolean;
   transitionDraining: boolean;
+  inventoryVersion: number | null;
+  availableSeats: number | null;
+  soldOutCutoff: { sequenceNumber: number; version: number } | null;
 } | null> {
   const origin = new URL(options.origin);
   if (
@@ -96,14 +99,48 @@ export async function fetchSaleAuthority(options: {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     const record = value as Record<string, unknown>;
     const keys = Object.keys(record).sort().join(",");
+    const baseKeys = "backendHealthy,inventoryAvailable,sale";
+    const extendedKeys =
+      "availableSeats,backendHealthy,inventoryAvailable,inventoryVersion,sale,soldOutCutoff";
+    const drainingKeys = "backendHealthy,inventoryAvailable,sale,transitionDraining";
+    const fullKeys =
+      "availableSeats,backendHealthy,inventoryAvailable,inventoryVersion,sale,soldOutCutoff,transitionDraining";
     if (
-      (keys !== "backendHealthy,inventoryAvailable,sale" &&
-        keys !== "backendHealthy,inventoryAvailable,sale,transitionDraining") ||
+      ![baseKeys, drainingKeys, extendedKeys, fullKeys].includes(keys) ||
       typeof record.inventoryAvailable !== "boolean" ||
       typeof record.backendHealthy !== "boolean" ||
       ("transitionDraining" in record && typeof record.transitionDraining !== "boolean")
     )
       return null;
+    let inventoryVersion: number | null = null;
+    let availableSeats: number | null = null;
+    let soldOutCutoff: { sequenceNumber: number; version: number } | null = null;
+    if ("inventoryVersion" in record) {
+      if (!Number.isSafeInteger(record.inventoryVersion) || (record.inventoryVersion as number) < 0)
+        return null;
+      inventoryVersion = record.inventoryVersion as number;
+    }
+    if ("availableSeats" in record) {
+      if (!Number.isSafeInteger(record.availableSeats) || (record.availableSeats as number) < 0) return null;
+      availableSeats = record.availableSeats as number;
+    }
+    if ("soldOutCutoff" in record && record.soldOutCutoff !== null) {
+      const cutoff = record.soldOutCutoff as Record<string, unknown>;
+      if (
+        !cutoff ||
+        typeof cutoff !== "object" ||
+        Object.keys(cutoff).sort().join(",") !== "sequenceNumber,version" ||
+        !Number.isSafeInteger(cutoff.sequenceNumber) ||
+        (cutoff.sequenceNumber as number) < 0 ||
+        !Number.isSafeInteger(cutoff.version) ||
+        (cutoff.version as number) < 1
+      )
+        return null;
+      soldOutCutoff = {
+        sequenceNumber: cutoff.sequenceNumber as number,
+        version: cutoff.version as number,
+      };
+    }
     const sale = saleConfigSchema.safeParse(record.sale);
     if (
       !sale.success ||
@@ -116,6 +153,9 @@ export async function fetchSaleAuthority(options: {
       inventoryAvailable: record.inventoryAvailable,
       backendHealthy: record.backendHealthy,
       transitionDraining: record.transitionDraining === true,
+      inventoryVersion,
+      availableSeats,
+      soldOutCutoff,
     };
   } catch {
     return null;

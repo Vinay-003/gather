@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "../../infrastructure/db/pool.js";
 import { BookingsRepository } from "../bookings/repository.js";
+import { recordSoldOutCutoffIfDrained } from "./inventory-signals.js";
 import { type ExecutionClaim, withCurrentClaim } from "./lease-repository.js";
 
 type Outcome = { status: "CONFIRMED"; bookingId: string } | { status: "REJECTED"; failureCode: string };
@@ -108,6 +109,10 @@ export async function executeClaim(pool: Pool, claim: ExecutionClaim): Promise<O
       );
       outcome = { status: "CONFIRMED", bookingId: booking.id };
     }
+    // If this outcome drained the last seat (or merely observed zero seats),
+    // record the versioned cutoff in the same transaction. Already-admitted
+    // requests at or below the cutoff still drain individually above.
+    await recordSoldOutCutoffIfDrained(client, claim.eventId);
     const id = randomUUID();
     const type = outcome.status === "CONFIRMED" ? "BOOKING_CONFIRMED" : "BOOKING_REJECTED";
     const payload = {

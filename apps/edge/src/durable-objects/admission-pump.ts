@@ -7,10 +7,13 @@ export interface SaleAuthoritySnapshot {
   inventoryAvailable: boolean;
   backendHealthy: boolean;
   transitionDraining: boolean;
+  inventoryVersion?: number | null;
+  availableSeats?: number | null;
+  soldOutCutoff?: { sequenceNumber: number; version: number } | null;
 }
 
 export type AdmissionPumpResult = {
-  kind: "empty" | "paused" | "at_capacity" | "bounded" | "retry";
+  kind: "empty" | "paused" | "at_capacity" | "bounded" | "retry" | "sold_out";
   delivered: number;
 };
 
@@ -44,6 +47,9 @@ export async function pumpAdmissions(options: PumpOptions): Promise<AdmissionPum
       inventoryAvailable: authority.inventoryAvailable,
       transitionDraining: authority.transitionDraining,
       maxOutstanding: authority.sale.admissionBatchSize,
+      soldOutCutoff: authority.soldOutCutoff ?? null,
+      ...(authority.inventoryVersion != null ? { inventoryVersion: authority.inventoryVersion } : {}),
+      ...(authority.availableSeats != null ? { availableSeats: authority.availableSeats } : {}),
     };
     const result = await options.deliver({ sale: authority.sale, readiness });
     switch (result.kind) {
@@ -54,6 +60,8 @@ export async function pumpAdmissions(options: PumpOptions): Promise<AdmissionPum
         return { kind: "empty", delivered };
       case "at_capacity":
         return { kind: "at_capacity", delivered };
+      case "sold_out":
+        return { kind: "sold_out", delivered };
       case "paused":
       case "sale_mismatch":
         return { kind: "paused", delivered };

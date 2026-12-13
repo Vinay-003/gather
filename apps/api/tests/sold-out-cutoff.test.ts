@@ -100,10 +100,9 @@ it("records a versioned sold-out cutoff when execution drains the last seat", as
   // Not sold out yet: one seat remains, no cutoff.
   expect(
     (
-      await pool.query(
-        "SELECT sale_status,sold_out_cutoff_sequence FROM event_sales WHERE event_id=$1",
-        [eventId],
-      )
+      await pool.query("SELECT sale_status,sold_out_cutoff_sequence FROM event_sales WHERE event_id=$1", [
+        eventId,
+      ])
     ).rows[0],
   ).toMatchObject({ sale_status: "SALE_OPEN", sold_out_cutoff_sequence: null });
 
@@ -157,10 +156,9 @@ it("does not cut off later smaller requests when seats remain but are insufficie
   expect(await executeNext()).toMatchObject({ status: "REJECTED", failureCode: "INSUFFICIENT_SEATS" });
   expect(
     (
-      await pool.query(
-        "SELECT sale_status,sold_out_cutoff_sequence FROM event_sales WHERE event_id=$1",
-        [eventId],
-      )
+      await pool.query("SELECT sale_status,sold_out_cutoff_sequence FROM event_sales WHERE event_id=$1", [
+        eventId,
+      ])
     ).rows[0],
   ).toMatchObject({ sale_status: "SALE_OPEN", sold_out_cutoff_sequence: null });
   expect(await executeNext()).toMatchObject({ status: "CONFIRMED" });

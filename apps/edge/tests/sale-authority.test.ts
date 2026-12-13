@@ -46,6 +46,9 @@ it("authenticates authority requests and rejects stale, malformed or unavailable
     inventoryAvailable: true,
     backendHealthy: true,
     transitionDraining: true,
+    inventoryVersion: null,
+    availableSeats: null,
+    soldOutCutoff: null,
   });
   // Older three-key envelopes remain readable and default to not draining.
   expect(
@@ -53,7 +56,15 @@ it("authenticates authority requests and rejects stale, malformed or unavailable
       ...options,
       forward: async () => Response.json({ sale, inventoryAvailable: true, backendHealthy: true }),
     }),
-  ).toEqual({ sale, inventoryAvailable: true, backendHealthy: true, transitionDraining: false });
+  ).toEqual({
+    sale,
+    inventoryAvailable: true,
+    backendHealthy: true,
+    transitionDraining: false,
+    inventoryVersion: null,
+    availableSeats: null,
+    soldOutCutoff: null,
+  });
   // A non-boolean transitionDraining is rejected rather than trusted.
   expect(
     await fetchSaleAuthority({

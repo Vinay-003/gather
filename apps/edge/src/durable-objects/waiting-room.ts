@@ -44,11 +44,15 @@ export interface AdmissionReadiness {
   /** Signed authority says this sale is PAUSED only so accepted entries can drain. */
   transitionDraining?: boolean;
   maxOutstanding?: number;
+  /** Versioned inventory state from the signed authority snapshot, when present. */
+  inventoryVersion?: number;
+  availableSeats?: number;
+  soldOutCutoff?: { sequenceNumber: number; version: number } | null;
 }
 
 export type PrepareAdmissionResult =
   | { kind: "prepared"; admission: AdmissionRequest }
-  | { kind: "paused" | "empty" | "at_capacity" | "sale_mismatch" };
+  | { kind: "paused" | "empty" | "at_capacity" | "sale_mismatch" | "sold_out" };
 
 export interface AdmissionAcknowledgment {
   eventId: string;
@@ -213,10 +217,74 @@ export class WaitingRoom extends DurableObject {
     );
   }
 
+  /** Active sold-out cutoff from the latest inventory version, if any. */
+  #cutoff(): { sequence: number; version: number } | null {
+    const row = this.ctx.storage.sql
+      .exec<{ payload: string }>("SELECT payload FROM sale_notifications WHERE id=1")
+      .toArray()[0];
+    if (!row) return null;
+    const parsed = queueResultNotificationSchema.safeParse(JSON.parse(row.payload));
+    if (
+      !parsed.success ||
+      parsed.data.type !== "INVENTORY_CHANGED" ||
+      parsed.data.availableSeats !== 0 ||
+      parsed.data.soldOutCutoffSequence === undefined
+    )
+      return null;
+    return { sequence: parsed.data.soldOutCutoffSequence, version: parsed.data.version };
+  }
+
+  /**
+   * Applies a signed authority inventory snapshot under the same monotonic
+   * version guard as notifications. A snapshot older than an applied
+   * notification (or one describing the same version) changes nothing, so a
+   * stale sold-out cutoff can never override a newer restock.
+   */
+  #applyAuthoritySnapshot(readiness: AdmissionReadiness): void {
+    const version = readiness?.inventoryVersion;
+    if (!Number.isSafeInteger(version) || (version as number) < 1 || (version as number) > 999_999_999_999)
+      return;
+    const sql = this.ctx.storage.sql;
+    const previous = sql
+      .exec<{ version: number }>("SELECT version FROM sale_notifications WHERE id=1")
+      .toArray()[0];
+    if (previous && (version as number) <= previous.version) return;
+    const name = this.ctx.id.name ?? "";
+    const [eventId, saleGeneration] = name.split(":");
+    const payload = {
+      id: `00000000-0000-4000-8000-${String(version).padStart(12, "0")}`,
+      eventId,
+      saleGeneration,
+      type: "INVENTORY_CHANGED",
+      version,
+      availableSeats:
+        readiness.availableSeats ??
+        (readiness.inventoryAvailable ? 1 : readiness.soldOutCutoff?.sequenceNumber === 0 ? 0 : 1),
+      ...(readiness.soldOutCutoff ? { soldOutCutoffSequence: readiness.soldOutCutoff.sequenceNumber } : {}),
+    };
+    // availableSeats must be exactly 0 for a cutoff snapshot.
+    if (readiness.soldOutCutoff) payload.availableSeats = 0;
+    sql.exec(
+      "INSERT INTO sale_notifications(id,version,payload) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,payload=excluded.payload",
+      version,
+      JSON.stringify(payload),
+    );
+  }
+
   #unresolvedCount(): number {
+    const cutoff = this.#cutoff();
+    if (!cutoff)
+      return this.ctx.storage.sql
+        .exec<{ count: number }>(
+          "SELECT COUNT(*) AS count FROM waiting_entries WHERE status NOT IN ('CONFIRMED','REJECTED')",
+        )
+        .one().count;
     return this.ctx.storage.sql
       .exec<{ count: number }>(
-        "SELECT COUNT(*) AS count FROM waiting_entries WHERE status NOT IN ('CONFIRMED','REJECTED')",
+        `SELECT COUNT(*) AS count FROM waiting_entries
+         WHERE status NOT IN ('CONFIRMED','REJECTED')
+           AND NOT (status = 'WAITING' AND sequence_number > ?)`,
+        cutoff.sequence,
       )
       .one().count;
   }
@@ -329,6 +397,24 @@ export class WaitingRoom extends DurableObject {
         ? { ...base, status: "CONFIRMED", bookingId: result.bookingId, failureCode: null }
         : { ...base, status: "REJECTED", bookingId: null, failureCode: result.failureCode };
     }
+    // Derived sold-out rejection: never admitted to PostgreSQL, so no
+    // booking request exists. Derivation is not persisted; a newer inventory
+    // version that clears the cutoff restores the waiting entry.
+    const cutoff = this.#cutoff();
+    if (row.status === "WAITING" && cutoff && row.sequence_number > cutoff.sequence) {
+      return {
+        eventId: identity.eventId,
+        saleGeneration: identity.saleGeneration,
+        entryId: row.id,
+        requestedQuantity: row.requested_quantity,
+        status: "REJECTED",
+        failureCode: "INSUFFICIENT_SEATS",
+        bookingId: null,
+        bookingRequestId: null,
+        position: null,
+        pollAfterMs: null,
+      };
+    }
     const position = Math.max(1, row.sequence_number - this.#state().admission_cursor);
     const base = {
       eventId: identity.eventId,
@@ -382,8 +468,10 @@ export class WaitingRoom extends DurableObject {
           .toArray()[0];
         const payload = JSON.stringify(result);
         if (previous && result.version < previous.version) return { kind: "duplicate" as const };
-        if (previous && result.version === previous.version)
-          return { kind: previous.payload === payload ? ("duplicate" as const) : ("conflict" as const) };
+        // One payload exists per inventory version in PostgreSQL; an equal
+        // version arriving again (including one first applied from a signed
+        // authority snapshot) is a duplicate delivery, never a rollback.
+        if (previous && result.version === previous.version) return { kind: "duplicate" as const };
         sql.exec(
           "INSERT INTO sale_notifications(id,version,payload) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,payload=excluded.payload",
           result.version,
@@ -594,7 +682,10 @@ export class WaitingRoom extends DurableObject {
         await this.ctx.storage.setAlarm(Date.now() + 15_000);
       } else if (outcome.kind === "bounded" || outcome.kind === "at_capacity") {
         await this.ctx.storage.setAlarm(Date.now() + 5_000);
-      } else if ((outcome.kind === "paused" || outcome.kind === "empty") && this.#unresolvedCount() > 0) {
+      } else if (
+        (outcome.kind === "paused" || outcome.kind === "empty" || outcome.kind === "sold_out") &&
+        this.#unresolvedCount() > 0
+      ) {
         // Transient pauses (worker heartbeat lost, sale not yet open) must not
         // strand the room: re-check slowly until readiness or the window arrives.
         await this.ctx.storage.setAlarm(Date.now() + 60_000);
@@ -657,6 +748,7 @@ export class WaitingRoom extends DurableObject {
     const config = parsed.data;
     const limit = readiness?.maxOutstanding ?? defaultMaxOutstanding;
     const result = this.ctx.storage.transactionSync<PrepareAdmissionResult>(() => {
+      this.#applyAuthoritySnapshot(readiness);
       const now = Date.now();
       const sequence = this.#state().admission_cursor + 1;
       const head = this.ctx.storage.sql
@@ -692,6 +784,12 @@ export class WaitingRoom extends DurableObject {
             config.saleStatus === "PAUSED") ||
           (config.bookingMode === "QUEUED" && config.queuePolicy === "FIFO" && terminalSale));
       if (!head) return { kind: canPrepare ? "empty" : "paused" };
+      // Beyond the sold-out cutoff the head was never admitted and must not
+      // be prepared; its status is derived as REJECTED without a PostgreSQL
+      // inventory transaction.
+      const cutoff = this.#cutoff();
+      if (head.status === "WAITING" && cutoff && head.sequence_number > cutoff.sequence)
+        return { kind: "sold_out" };
       let admissionId = head.admission_id;
       if (head.status === "WAITING" && !admissionId) {
         if (!canPrepare) return { kind: "paused" };
@@ -735,7 +833,7 @@ export class WaitingRoom extends DurableObject {
         },
       };
     });
-    if (result.kind === "prepared") await this.ctx.storage.sync();
+    if (result.kind === "prepared" || result.kind === "sold_out") await this.ctx.storage.sync();
     return result;
   }
 

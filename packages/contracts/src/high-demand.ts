@@ -229,6 +229,9 @@ export const queueResultNotificationSchema = z.discriminatedUnion("type", [
     type: z.literal("INVENTORY_CHANGED"),
     version: updateVersionSchema,
     availableSeats: z.number().int().min(0).max(1_000_000),
+    // Present only on the version that first records a sold-out cutoff:
+    // waiting entries with a higher sequence were never admitted to PostgreSQL.
+    soldOutCutoffSequence: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   }),
 ]);
 

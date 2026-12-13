@@ -47,6 +47,7 @@ describe("bounded admission pump", () => {
       inventoryAvailable: true,
       transitionDraining: false,
       maxOutstanding: 5,
+      soldOutCutoff: null,
     });
   });
 

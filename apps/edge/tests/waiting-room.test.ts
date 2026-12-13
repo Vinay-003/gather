@@ -144,9 +144,9 @@ describe("SQLite waiting room", () => {
       });
     }
     const soldOut = { ...sale, saleStatus: "SOLD_OUT" as const };
-    expect(
-      await stub.prepareAdmission(soldOut, { backendHealthy: true, inventoryAvailable: false }),
-    ).toEqual({ kind: "sold_out" });
+    expect(await stub.prepareAdmission(soldOut, { backendHealthy: true, inventoryAvailable: false })).toEqual(
+      { kind: "sold_out" },
+    );
   });
 
   it("ignores a stale sold-out cutoff that arrives after a newer restock", async () => {
@@ -156,7 +156,11 @@ describe("SQLite waiting room", () => {
     await stub.join(first, sale);
     await stub.join(second, sale);
     const now = Math.floor(Date.now() / 1000);
-    const base = { eventId: sale.eventId, saleGeneration: sale.saleGeneration, type: "INVENTORY_CHANGED" as const };
+    const base = {
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      type: "INVENTORY_CHANGED" as const,
+    };
     // Restock (version 2) arrives first, then the delayed sold-out cutoff (version 1).
     expect(
       await stub.receiveResult(
@@ -185,13 +189,20 @@ describe("SQLite waiting room", () => {
     await stub.join(first, sale);
     await stub.join(second, sale);
     const now = Math.floor(Date.now() / 1000);
-    const base = { eventId: sale.eventId, saleGeneration: sale.saleGeneration, type: "INVENTORY_CHANGED" as const };
+    const base = {
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      type: "INVENTORY_CHANGED" as const,
+    };
     await stub.receiveResult(
       { ...base, id: crypto.randomUUID(), version: 1, availableSeats: 0, soldOutCutoffSequence: 0 },
       crypto.randomUUID(),
       now,
     );
-    expect(await stub.getEntry(first)).toMatchObject({ status: "REJECTED", failureCode: "INSUFFICIENT_SEATS" });
+    expect(await stub.getEntry(first)).toMatchObject({
+      status: "REJECTED",
+      failureCode: "INSUFFICIENT_SEATS",
+    });
     await stub.receiveResult(
       { ...base, id: crypto.randomUUID(), version: 2, availableSeats: 2 },
       crypto.randomUUID(),

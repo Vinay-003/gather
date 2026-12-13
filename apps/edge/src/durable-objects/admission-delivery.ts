@@ -30,7 +30,7 @@ type Options = {
 
 export type AdmissionDeliveryResult =
   | { kind: "delivered"; bookingRequestId: string }
-  | { kind: "retry" | "paused" | "empty" | "at_capacity" | "sale_mismatch" };
+  | { kind: "retry" | "paused" | "empty" | "at_capacity" | "sale_mismatch" | "sold_out" };
 
 /** One ordered attempt. Scheduling, trustworthy readiness and retry backoff are separate responsibilities. */
 export async function deliverNextAdmission(options: Options): Promise<AdmissionDeliveryResult> {
