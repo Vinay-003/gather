@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "../../infrastructure/db/pool.js";
-import { claimNextForSale } from "./lease-repository.js";
 import { executeClaim } from "./execution.js";
+import { claimNextForSale } from "./lease-repository.js";
 import { startWorkerLoop } from "./worker-lifecycle.js";
 
 /** Inspect each sale's earliest unresolved request; never skip a delayed head. */
@@ -20,7 +20,10 @@ export async function runBookingWorkerCycle(
     ) head JOIN event_sales s ON s.event_id=head.event_id AND s.sale_generation=head.sale_generation
     WHERE (CASE WHEN head.status='PROCESSING' THEN head.lease_expires_at <= clock_timestamp()
                 ELSE head.next_attempt_at <= clock_timestamp() END)
-      AND s.sale_status NOT IN ('PAUSED','DRAFT','WAITING_ROOM_OPEN')
+      AND (s.sale_status NOT IN ('PAUSED','DRAFT','WAITING_ROOM_OPEN') OR (s.sale_status='PAUSED' AND EXISTS (
+        SELECT 1 FROM sale_transitions t WHERE t.event_id=s.event_id
+          AND t.sale_generation=s.sale_generation AND t.fenced_at IS NULL
+      )))
       AND (s.sale_status <> 'SALE_OPEN' OR s.sale_opens_at <= clock_timestamp())
     ORDER BY head.next_attempt_at, head.event_id, head.sale_generation LIMIT 32 OFFSET $1`,
     [state.offset],

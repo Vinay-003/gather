@@ -1,34 +1,34 @@
+import { randomUUID } from "node:crypto";
+import { saleConfigSchema, verifyInternalRequest } from "@gather/contracts";
 import cors from "cors";
 import express, { type Express } from "express";
 import helmet from "helmet";
-import { randomUUID } from "node:crypto";
 import pino, { type Logger } from "pino";
-import type { Config } from "./config/env.js";
-import type { Pool } from "./infrastructure/db/pool.js";
-import { asyncHandler, errorMiddleware, notFoundMiddleware } from "./shared/http.js";
-import { authenticate, requireRole } from "./shared/auth.js";
-import { parseUuidParam } from "./shared/validate.js";
-import { createAuthRouter } from "./modules/auth/routes.js";
-import { createEventsRouter } from "./modules/events/routes.js";
-import { createBookingsRouter } from "./modules/bookings/routes.js";
-import { AuthService } from "./modules/auth/service.js";
-import { EventsService } from "./modules/events/service.js";
-import { BookingsService } from "./modules/bookings/service.js";
-import { AuthRepository } from "./modules/auth/repository.js";
-import { EventsRepository } from "./modules/events/repository.js";
-import { BookingsRepository } from "./modules/bookings/repository.js";
-import { createOpenApi, mountSwagger } from "./openapi.js";
-import { saleConfigSchema, verifyInternalRequest } from "@gather/contracts";
 import { z } from "zod";
-import { withTransaction } from "./infrastructure/db/pool.js";
+import type { Config } from "./config/env.js";
 import { claimInternalNonce } from "./infrastructure/db/internal-nonce.js";
+import type { Pool } from "./infrastructure/db/pool.js";
+import { withTransaction } from "./infrastructure/db/pool.js";
+import { AuthRepository } from "./modules/auth/repository.js";
+import { createAuthRouter } from "./modules/auth/routes.js";
+import { AuthService } from "./modules/auth/service.js";
 import { admitBookingRequestInTransaction } from "./modules/booking-queue/admission-repository.js";
 import {
   beginSaleTransition,
   finalizeSaleTransitionInTransaction,
   recordSaleTransitionFenceInTransaction,
 } from "./modules/booking-queue/sale-transition.js";
+import { BookingsRepository } from "./modules/bookings/repository.js";
+import { createBookingsRouter } from "./modules/bookings/routes.js";
+import { BookingsService } from "./modules/bookings/service.js";
+import { EventsRepository } from "./modules/events/repository.js";
+import { createEventsRouter } from "./modules/events/routes.js";
+import { EventsService } from "./modules/events/service.js";
+import { createOpenApi, mountSwagger } from "./openapi.js";
+import { authenticate, requireRole } from "./shared/auth.js";
 import { AppError } from "./shared/errors.js";
+import { asyncHandler, errorMiddleware, notFoundMiddleware } from "./shared/http.js";
+import { parseUuidParam } from "./shared/validate.js";
 
 export interface AppDeps {
   config: Config;
@@ -188,9 +188,13 @@ export function createApp(deps: AppDeps): Express {
           sale_closes_at: Date | null;
           max_tickets_per_user: number;
           admission_batch_size: number;
+          transition_draining: boolean;
         }>(
           `SELECT event_id,sale_generation,booking_mode,queue_policy,sale_status,waiting_room_opens_at,
-                   sale_opens_at,sale_closes_at,max_tickets_per_user,admission_batch_size
+                   sale_opens_at,sale_closes_at,max_tickets_per_user,admission_batch_size,
+                   (sale_status='PAUSED' AND EXISTS(SELECT 1 FROM sale_transitions t
+                     WHERE t.event_id=event_sales.event_id AND t.sale_generation=event_sales.sale_generation
+                       AND t.fenced_at IS NULL)) AS transition_draining
             FROM event_sales WHERE event_id=$1 AND is_current FOR UPDATE`,
           [identity.data.eventId],
         );
@@ -202,6 +206,7 @@ export function createApp(deps: AppDeps): Express {
         );
         return {
           backendHealthy: health.rows[0]!.healthy,
+          transitionDraining: row.transition_draining,
           sale: saleConfigSchema.parse({
             eventId: row.event_id,
             saleGeneration: row.sale_generation,

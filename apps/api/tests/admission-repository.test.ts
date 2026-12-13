@@ -1,8 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
-import { makePool, resetDb } from "./helpers.js";
 import { admitBookingRequest } from "../src/modules/booking-queue/admission-repository.js";
-import { beginSaleTransition, recordSaleTransitionFence } from "../src/modules/booking-queue/sale-transition.js";
+import { executeClaim } from "../src/modules/booking-queue/execution.js";
+import { claimNextForSale } from "../src/modules/booking-queue/lease-repository.js";
+import {
+  beginSaleTransition,
+  recordSaleTransitionFence,
+} from "../src/modules/booking-queue/sale-transition.js";
+import { makePool, resetDb } from "./helpers.js";
 
 const pool = makePool(5);
 const eventId = randomUUID();
@@ -79,6 +84,9 @@ it("recovers accepted admissions during a paused drain and rejects new work afte
   });
   const preparedBeforeFence = input(2);
   preparedBeforeFence.userId = randomUUID();
+  preparedBeforeFence.payloadHash = createHash("sha256")
+    .update(JSON.stringify([eventId, saleGeneration, preparedBeforeFence.userId, 2]))
+    .digest("hex");
   await pool.query(
     "INSERT INTO users(id,email,display_name,password_hash) VALUES ($1,$2,'Prepared','hash')",
     [preparedBeforeFence.userId, `${preparedBeforeFence.userId}@admission.test.invalid`],
@@ -87,7 +95,12 @@ it("recovers accepted admissions during a paused drain and rejects new work afte
     admissionId: preparedBeforeFence.admissionId,
   });
 
-  await pool.query("UPDATE booking_requests SET status='REJECTED',failure_code='TEST',completed_at=now() WHERE event_id=$1", [eventId]);
+  for (const owner of ["drain-worker-1", "drain-worker-2"]) {
+    const claim = await claimNextForSale(pool, eventId, saleGeneration, owner, 30);
+    if (!claim) throw new Error("missing drain claim");
+    await executeClaim(pool, claim);
+  }
+  await pool.query("UPDATE booking_outbox SET delivered_at=now() WHERE event_id=$1", [eventId]);
   await recordSaleTransitionFence(pool, { eventId, saleGeneration, transitionId, unresolvedEntries: 0 });
   await expect(admitBookingRequest(pool, input(3))).rejects.toMatchObject({ code: "SALE_NOT_OPEN" });
   expect(await admitBookingRequest(pool, acceptedBeforePause)).toMatchObject({

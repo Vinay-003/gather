@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { admissionRequestSchema, type AdmissionRequest } from "@gather/contracts";
+import { type AdmissionRequest, admissionRequestSchema } from "@gather/contracts";
 import { type Pool, type PoolClient, withTransaction } from "../../infrastructure/db/pool.js";
 import { AppError, isUniqueViolation } from "../../shared/errors.js";
 
@@ -51,7 +51,13 @@ export async function admitBookingRequestInTransaction(client: PoolClient, raw: 
       max_tickets_per_user: number;
     }>(
       `SELECT s.admission_cursor, s.max_tickets_per_user,
-        (s.is_current AND s.booking_mode='QUEUED' AND s.sale_status='SALE_OPEN' AND s.sale_opens_at <= clock_timestamp() AND s.sale_closes_at > clock_timestamp() AND e.deleted_at IS NULL AND e.starts_at > clock_timestamp()) AS eligible
+        (s.is_current AND s.booking_mode='QUEUED'
+          AND (s.sale_status='SALE_OPEN' OR (s.sale_status='PAUSED' AND EXISTS (
+            SELECT 1 FROM sale_transitions t WHERE t.event_id=s.event_id
+              AND t.sale_generation=s.sale_generation AND t.fenced_at IS NULL
+          )))
+          AND s.sale_opens_at <= clock_timestamp() AND s.sale_closes_at > clock_timestamp()
+          AND e.deleted_at IS NULL AND e.starts_at > clock_timestamp()) AS eligible
         FROM event_sales s JOIN events e ON e.id=s.event_id WHERE s.event_id=$1 AND s.sale_generation=$2 FOR UPDATE OF s`,
       [input.eventId, input.saleGeneration],
     );

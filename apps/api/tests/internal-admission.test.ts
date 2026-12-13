@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { connect } from "node:net";
-import { beforeEach, afterAll, expect, it } from "vitest";
-import request from "supertest";
 import { signInternalRequest } from "@gather/contracts";
+import request from "supertest";
+import { afterAll, beforeEach, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config/env.js";
-import { beginSaleTransition } from "../src/modules/booking-queue/sale-transition.js";
-import { makePool, resetDb, testDatabaseUrl, TEST_JWT_SECRET } from "./helpers.js";
+import {
+  beginSaleTransition,
+  recordSaleTransitionFence,
+} from "../src/modules/booking-queue/sale-transition.js";
+import { makePool, resetDb, TEST_JWT_SECRET, testDatabaseUrl } from "./helpers.js";
 
 const pool = makePool();
 const secret = new Uint8Array(32).fill(42);
@@ -106,6 +109,7 @@ it("authenticates a current sale authority snapshot and rejects nonce replay and
     .set(await signed(body, randomUUID(), target))
     .send(body);
   expect(paused.body).toMatchObject({ sale: { saleStatus: "PAUSED" }, inventoryAvailable: false });
+  expect(paused.body.transitionDraining).toBe(false);
   const stale = JSON.stringify({ eventId, saleGeneration: randomUUID() });
   expect(
     (
@@ -115,6 +119,29 @@ it("authenticates a current sale authority snapshot and rejects nonce replay and
         .send(stale)
     ).status,
   ).toBe(409);
+});
+
+it("advertises paused admission recovery only until the transition fence is recorded", async () => {
+  const transitionId = randomUUID();
+  await beginSaleTransition(pool, { eventId, saleGeneration, transitionId });
+  const target = "/internal/sales/authority";
+  const body = JSON.stringify({ eventId, saleGeneration });
+  const beforeFence = await request(app)
+    .post(target)
+    .set(await signed(body, randomUUID(), target))
+    .send(body);
+  expect(beforeFence.status).toBe(200);
+  expect(beforeFence.body).toMatchObject({
+    sale: { saleStatus: "PAUSED" },
+    transitionDraining: true,
+  });
+
+  await recordSaleTransitionFence(pool, { eventId, saleGeneration, transitionId, unresolvedEntries: 0 });
+  const afterFence = await request(app)
+    .post(target)
+    .set(await signed(body, randomUUID(), target))
+    .send(body);
+  expect(afterFence.body.transitionDraining).toBe(false);
 });
 
 it("accepts only a signed edge drain proof and records the transition fence idempotently", async () => {

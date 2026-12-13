@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeEach, expect, it } from "vitest";
-import { makePool, resetDb } from "./helpers.js";
 import { admitBookingRequest } from "../src/modules/booking-queue/admission-repository.js";
+import { beginSaleTransition } from "../src/modules/booking-queue/sale-transition.js";
 import { runBookingWorkerCycle } from "../src/modules/booking-queue/worker.js";
+import { makePool, resetDb } from "./helpers.js";
 
 const pool = makePool(8);
 beforeEach(async () => resetDb(pool));
@@ -51,6 +52,19 @@ it("claims and executes available work exactly once across concurrent cycles", a
       .available_seats,
   ).toBe(1);
   expect((await pool.query("SELECT count(*)::int AS count FROM booking_outbox")).rows[0].count).toBe(1);
+});
+
+it("continues draining accepted requests while their sale transition is paused", async () => {
+  const item = await fixture("DRAIN");
+  await beginSaleTransition(pool, {
+    eventId: item.eventId,
+    saleGeneration: item.saleGeneration,
+    transitionId: randomUUID(),
+  });
+  expect(await runBookingWorkerCycle(pool, "transition-worker")).toBe(true);
+  expect(
+    (await pool.query("SELECT status FROM booking_requests WHERE id=$1", [item.requestId])).rows[0].status,
+  ).toBe("CONFIRMED");
 });
 
 it("skips a blocked sale and executes another eligible sale", async () => {
