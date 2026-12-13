@@ -16,7 +16,8 @@ import { AuthRepository } from "./modules/auth/repository.js";
 import { EventsRepository } from "./modules/events/repository.js";
 import { BookingsRepository } from "./modules/bookings/repository.js";
 import { createOpenApi, mountSwagger } from "./openapi.js";
-import { verifyInternalRequest } from "@gather/contracts";
+import { saleConfigSchema, verifyInternalRequest } from "@gather/contracts";
+import { z } from "zod";
 import { withTransaction } from "./infrastructure/db/pool.js";
 import { claimInternalNonce } from "./infrastructure/db/internal-nonce.js";
 import { admitBookingRequestInTransaction } from "./modules/booking-queue/admission-repository.js";
@@ -53,7 +54,7 @@ export function createApp(deps: AppDeps): Express {
     next();
   });
   app.post(
-    "/internal/booking-requests/admit",
+    ["/internal/booking-requests/admit", "/internal/sales/authority"],
     (_req, _res, next) => {
       if (!config.highDemandBookingEnabled || !config.internalAdmissionKeys.length)
         return next(AppError.notFound());
@@ -77,10 +78,12 @@ export function createApp(deps: AppDeps): Express {
       });
     },
     asyncHandler(async (req, res) => {
+      const target = req.path;
       if (
         !req.is("application/json") ||
         !Buffer.isBuffer(req.body) ||
-        req.originalUrl !== "/internal/booking-requests/admit"
+        req.originalUrl !== target ||
+        !["/internal/booking-requests/admit", "/internal/sales/authority"].includes(target)
       )
         throw AppError.unauthorized();
       const verified = await verifyInternalRequest(
@@ -88,7 +91,7 @@ export function createApp(deps: AppDeps): Express {
           sender: "edge",
           recipient: "api",
           method: "POST",
-          path: "/internal/booking-requests/admit",
+          path: target,
           body: req.body,
         },
         {
@@ -115,7 +118,50 @@ export function createApp(deps: AppDeps): Express {
           }))
         )
           throw AppError.unauthorized();
-        return admitBookingRequestInTransaction(client, body as never);
+        if (target === "/internal/booking-requests/admit")
+          return admitBookingRequestInTransaction(client, body as never);
+        const identity = z.strictObject({ eventId: z.uuid(), saleGeneration: z.uuid() }).safeParse(body);
+        if (!identity.success) throw AppError.validation("Invalid sale identity");
+        const event = await client.query<{ available_seats: number; deleted_at: Date | null }>(
+          "SELECT available_seats,deleted_at FROM events WHERE id=$1 FOR UPDATE",
+          [identity.data.eventId],
+        );
+        if (!event.rows[0] || event.rows[0].deleted_at) throw AppError.notFound("Event not found");
+        const result = await client.query<{
+          event_id: string;
+          sale_generation: string;
+          booking_mode: string;
+          queue_policy: string;
+          sale_status: string;
+          waiting_room_opens_at: Date | null;
+          sale_opens_at: Date | null;
+          sale_closes_at: Date | null;
+          max_tickets_per_user: number;
+          admission_batch_size: number;
+        }>(
+          `SELECT event_id,sale_generation,booking_mode,queue_policy,sale_status,waiting_room_opens_at,
+                   sale_opens_at,sale_closes_at,max_tickets_per_user,admission_batch_size
+            FROM event_sales WHERE event_id=$1 AND is_current FOR UPDATE`,
+          [identity.data.eventId],
+        );
+        const row = result.rows[0];
+        if (!row || row.sale_generation !== identity.data.saleGeneration.toLowerCase())
+          throw AppError.conflict("SALE_GENERATION_MISMATCH", "The sale has changed");
+        return {
+          sale: saleConfigSchema.parse({
+            eventId: row.event_id,
+            saleGeneration: row.sale_generation,
+            bookingMode: row.booking_mode,
+            queuePolicy: row.queue_policy,
+            saleStatus: row.sale_status,
+            waitingRoomOpensAt: row.waiting_room_opens_at?.toISOString() ?? null,
+            saleOpensAt: row.sale_opens_at?.toISOString() ?? null,
+            saleClosesAt: row.sale_closes_at?.toISOString() ?? null,
+            maxTicketsPerUser: row.max_tickets_per_user,
+            admissionBatchSize: row.admission_batch_size,
+          }),
+          inventoryAvailable: event.rows[0].available_seats > 0,
+        };
       });
       res.status(200).json(outcome);
     }),
