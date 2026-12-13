@@ -31,6 +31,7 @@ it("loads runtime environment values and normalizes the list of allowed origins"
     bookingWorkerEnabled: false,
     outboxDispatcherEnabled: false,
     turnstileEnabled: false,
+    internalAdmissionKeys: [],
   });
 });
 
