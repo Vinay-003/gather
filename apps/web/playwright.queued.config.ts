@@ -10,6 +10,14 @@ export { testDbUrl };
 // Directional local-only signing keys; admission and result keys must differ.
 export const queuedEdgeKey = `edge1:${"08".repeat(32)}`;
 export const queuedResultKey = `api1:${"09".repeat(32)}`;
+// Variant journeys (reconciliation with a disabled outbox dispatcher,
+// one-seat FIFO contention) select their spec and dispatcher flag here;
+// defaults preserve the original queued-flow run exactly.
+const outboxEnabled = process.env.QUEUED_E2E_OUTBOX_ENABLED ?? "true";
+if (!["true", "false"].includes(outboxEnabled))
+  throw new Error("QUEUED_E2E_OUTBOX_ENABLED must be true or false");
+const queuedSpec = process.env.QUEUED_E2E_SPEC ?? "queued-flow.spec.ts";
+
 const apiEnv = {
   DATABASE_URL: testDbUrl,
   JWT_SECRET: "e2e-test-secret-for-local-runs-only-32bytes",
@@ -19,7 +27,7 @@ const apiEnv = {
   LOG_LEVEL: "silent",
   HIGH_DEMAND_BOOKING_ENABLED: "true",
   BOOKING_WORKER_ENABLED: "true",
-  OUTBOX_DISPATCHER_ENABLED: "true",
+  OUTBOX_DISPATCHER_ENABLED: outboxEnabled,
   INTERNAL_ADMISSION_KEYS: queuedEdgeKey,
   OUTBOX_SIGNING_KEY: queuedResultKey,
   OUTBOX_EDGE_ORIGIN: "http://127.0.0.1:8809",
@@ -27,7 +35,7 @@ const apiEnv = {
 
 export default defineConfig({
   testDir: "./e2e",
-  testMatch: "queued-flow.spec.ts",
+  testMatch: queuedSpec,
   timeout: 90_000,
   expect: { timeout: 10_000 },
   workers: 1,
