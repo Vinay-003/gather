@@ -22,6 +22,7 @@ if (!["sale", "mixed"].includes(workload) || !Number.isInteger(total) || total <
   throw new Error("Provide distinct user tokens and valid USERS, VUS, MAX_POLLS and POLL_SECONDS");
 
 export const options = {
+  maxRedirects: 0,
   scenarios: { users: { executor: "shared-iterations", vus: Math.min(vus, total), iterations: total, maxDuration: __ENV.MAX_DURATION || "10m" } },
   thresholds: {
     http_req_duration: ["p(95)<2000", "p(99)<5000"],

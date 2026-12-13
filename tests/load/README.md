@@ -1,5 +1,13 @@
 # Local k6 workloads
 
+The manually triggered **Distributed concurrency tests** workflow starts a
+disposable PostgreSQL service, local API and Wrangler, registers three test
+customers, runs a short discovery stage followed by a three-customer queued
+sale, and verifies the database inventory invariant. It uses fixed loopback
+addresses and disposable test credentials; it does not target hosted services.
+Both k6 workloads disable redirects as well as rejecting non-loopback URLs.
+This small CI smoke scenario is not a 300-user load test or a capacity claim.
+
 `gather-sale.js` exercises a full queued sale against loopback services. Set
 `EVENT_ID` for a disposable sale and `TOKENS_FILE` to a JSON array containing at
 least `USERS` distinct disposable bearer tokens (default 300). Each user joins

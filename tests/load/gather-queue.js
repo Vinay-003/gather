@@ -36,6 +36,7 @@ if (!Number.isInteger(rate) || rate < 1 || !Number.isInteger(preAllocatedVUs) ||
 }
 
 export const options = {
+  maxRedirects: 0,
   scenarios: {
     controlled_arrivals: {
       executor: "constant-arrival-rate",
