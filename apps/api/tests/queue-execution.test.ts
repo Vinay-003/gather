@@ -4,6 +4,10 @@ import { makePool, resetDb } from "./helpers.js";
 import { admitBookingRequest } from "../src/modules/booking-queue/admission-repository.js";
 import { claimNextForSale } from "../src/modules/booking-queue/lease-repository.js";
 import { executeClaim, recoverExecutionOutcome } from "../src/modules/booking-queue/execution.js";
+import { BookingsService } from "../src/modules/bookings/service.js";
+import { BookingsRepository } from "../src/modules/bookings/repository.js";
+import { EventsRepository } from "../src/modules/events/repository.js";
+import pino from "pino";
 
 const pool = makePool(8);
 const eventId = randomUUID(),
@@ -166,4 +170,59 @@ it("does not collide with a direct booking whose client key equals the request I
   expect(
     (await pool.query("SELECT available_seats FROM events WHERE id=$1", [eventId])).rows[0].available_seats,
   ).toBe(0);
+});
+
+it("fences a worker whose lease expires while it waits for the event lock", async () => {
+  const claim = await claimNextForSale(pool, eventId, saleGeneration, "slow-worker", 1);
+  if (!claim) throw new Error("missing claim");
+  const blocker = await pool.connect();
+  let execution: Promise<unknown> | undefined;
+  try {
+    await blocker.query("BEGIN");
+    await blocker.query("SELECT id FROM events WHERE id=$1 FOR UPDATE", [eventId]);
+    execution = executeClaim(pool, claim);
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    await blocker.query("COMMIT");
+    expect(await execution).toBeNull();
+    expect((await pool.query("SELECT count(*)::int AS count FROM bookings")).rows[0].count).toBe(0);
+    expect((await pool.query("SELECT count(*)::int AS count FROM booking_outbox")).rows[0].count).toBe(0);
+    expect(
+      (await pool.query("SELECT available_seats FROM events WHERE id=$1", [eventId])).rows[0].available_seats,
+    ).toBe(3);
+  } finally {
+    await blocker.query("ROLLBACK").catch(() => {});
+    blocker.release();
+    if (execution) await execution.catch(() => {});
+  }
+});
+
+it("serializes queued execution and cancellation under the event-first lock order", async () => {
+  const prior = await pool.query<{ id: string }>(
+    `INSERT INTO bookings(user_id,event_id,tickets,unit_price_paise,total_price_paise,booked_at)
+     VALUES($1,$2,1,100,100,now()) RETURNING id`,
+    [userId, eventId],
+  );
+  await pool.query("UPDATE events SET available_seats=available_seats-1 WHERE id=$1", [eventId]);
+  const claim = await claimNextForSale(pool, eventId, saleGeneration, "worker", 30);
+  if (!claim) throw new Error("missing claim");
+  const service = new BookingsService(
+    new BookingsRepository(pool),
+    new EventsRepository(pool),
+    pino({ level: "silent" }),
+  );
+  const outcomes = await Promise.allSettled([
+    executeClaim(pool, claim),
+    service.cancel(userId, prior.rows[0]!.id),
+  ]);
+  expect(outcomes.every((outcome) => outcome.status === "fulfilled")).toBe(true);
+  const summary = await pool.query<{ available_seats: number; confirmed: number; total: number }>(
+    `SELECT e.available_seats,
+       COALESCE(sum(b.tickets) FILTER (WHERE b.status='CONFIRMED'),0)::int AS confirmed,
+       e.capacity AS total
+     FROM events e LEFT JOIN bookings b ON b.event_id=e.id WHERE e.id=$1
+     GROUP BY e.id`,
+    [eventId],
+  );
+  expect(summary.rows[0]).toMatchObject({ available_seats: 1, confirmed: 2, total: 3 });
+  expect(summary.rows[0]!.available_seats + summary.rows[0]!.confirmed).toBe(summary.rows[0]!.total);
 });
