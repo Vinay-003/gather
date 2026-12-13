@@ -26,6 +26,7 @@ export interface AppDeps {
   config: Config;
   pool: Pool;
   logger?: Logger;
+  internalBodyTimeoutMs?: number;
 }
 
 export function createApp(deps: AppDeps): Express {
@@ -58,7 +59,25 @@ export function createApp(deps: AppDeps): Express {
         return next(AppError.notFound());
       next();
     },
-    express.raw({ type: "application/json", limit: "32kb", inflate: false }),
+    (req, res, next) => {
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        res.setHeader("Connection", "close");
+        res
+          .status(408)
+          .json({
+            error: { code: "REQUEST_TIMEOUT", message: "Request body timed out", requestId: req.requestId },
+          });
+        res.once("finish", () => req.destroy());
+      }, deps.internalBodyTimeoutMs ?? 12_000);
+      timer.unref();
+      res.once("close", () => clearTimeout(timer));
+      express.raw({ type: "application/json", limit: "32kb", inflate: false })(req, res, (err) => {
+        clearTimeout(timer);
+        if (!timedOut) next(err);
+      });
+    },
     asyncHandler(async (req, res) => {
       if (
         !req.is("application/json") ||
