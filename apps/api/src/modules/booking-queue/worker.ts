@@ -5,7 +5,7 @@ import { executeClaim } from "./execution.js";
 import { startWorkerLoop } from "./worker-lifecycle.js";
 
 /** Inspect each sale's earliest unresolved request; never skip a delayed head. */
-export async function runBookingWorkerCycle(pool: Pool, owner: string): Promise<void> {
+export async function runBookingWorkerCycle(pool: Pool, owner: string): Promise<boolean> {
   const candidates = await pool.query<{ event_id: string; sale_generation: string }>(`
     SELECT head.event_id, head.sale_generation FROM (
       SELECT DISTINCT ON (event_id,sale_generation) event_id,sale_generation,status,
@@ -22,9 +22,10 @@ export async function runBookingWorkerCycle(pool: Pool, owner: string): Promise<
     const claim = await claimNextForSale(pool, candidate.event_id, candidate.sale_generation, owner, 30);
     if (claim) {
       await executeClaim(pool, claim);
-      return;
+      return true;
     }
   }
+  return false;
 }
 
 export function startBookingWorker(pool: Pool, enabled: boolean, onError: (error: unknown) => void) {

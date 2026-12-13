@@ -1,6 +1,6 @@
 export interface WorkerLoopOptions {
   enabled: boolean;
-  run: () => Promise<void>;
+  run: () => Promise<void | boolean>;
   concurrency?: number;
   intervalMs?: number;
   maxBackoffMs?: number;
@@ -47,7 +47,8 @@ export function startWorkerLoop(options: WorkerLoopOptions): { stop: () => Promi
         /* Error reporting must not kill the loop. */
       }
     }
-    failures = errors.length ? Math.min(failures + 1, 30) : 0;
+    const idle = outcomes.every((outcome) => outcome.status === "fulfilled" && outcome.value === false);
+    failures = errors.length || idle ? Math.min(failures + 1, 30) : 0;
     if (!stopped) schedule(Math.min(maxBackoff, interval * 2 ** failures));
   };
   if (!stopped) schedule(0);
