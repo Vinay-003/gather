@@ -31,6 +31,7 @@ it("loads runtime environment values and normalizes the list of allowed origins"
     bookingWorkerEnabled: false,
     outboxDispatcherEnabled: false,
     turnstileEnabled: false,
+    nonceCleanupEnabled: false,
     internalAdmissionKeys: [],
   });
 });
@@ -46,6 +47,7 @@ it("parses high-demand feature flags explicitly and defaults them off", () => {
     "BOOKING_WORKER_ENABLED",
     "OUTBOX_DISPATCHER_ENABLED",
     "TURNSTILE_ENABLED",
+    "NONCE_CLEANUP_ENABLED",
   ])
     vi.stubEnv(key, "false");
   expect(loadConfig(overrides)).toMatchObject({
