@@ -5,8 +5,13 @@ import { executeClaim } from "./execution.js";
 import { startWorkerLoop } from "./worker-lifecycle.js";
 
 /** Inspect each sale's earliest unresolved request; never skip a delayed head. */
-export async function runBookingWorkerCycle(pool: Pool, owner: string): Promise<boolean> {
-  const candidates = await pool.query<{ event_id: string; sale_generation: string }>(`
+export async function runBookingWorkerCycle(
+  pool: Pool,
+  owner: string,
+  state = { offset: 0 },
+): Promise<boolean> {
+  const candidates = await pool.query<{ event_id: string; sale_generation: string }>(
+    `
     SELECT head.event_id, head.sale_generation FROM (
       SELECT DISTINCT ON (event_id,sale_generation) event_id,sale_generation,status,
         next_attempt_at,lease_expires_at,sequence_number
@@ -17,18 +22,28 @@ export async function runBookingWorkerCycle(pool: Pool, owner: string): Promise<
                 ELSE head.next_attempt_at <= clock_timestamp() END)
       AND s.sale_status NOT IN ('PAUSED','DRAFT','WAITING_ROOM_OPEN')
       AND (s.sale_status <> 'SALE_OPEN' OR s.sale_opens_at <= clock_timestamp())
-    ORDER BY head.next_attempt_at, head.event_id, head.sale_generation LIMIT 32`);
+    ORDER BY head.next_attempt_at, head.event_id, head.sale_generation LIMIT 32 OFFSET $1`,
+    [state.offset],
+  );
   for (const candidate of candidates.rows) {
     const claim = await claimNextForSale(pool, candidate.event_id, candidate.sale_generation, owner, 30);
     if (claim) {
+      state.offset += candidates.rows.indexOf(candidate) + 1;
       await executeClaim(pool, claim);
       return true;
     }
   }
+  state.offset = candidates.rows.length === 32 ? state.offset + 32 : 0;
   return false;
 }
 
 export function startBookingWorker(pool: Pool, enabled: boolean, onError: (error: unknown) => void) {
   const owner = `booking-${randomUUID()}`;
-  return startWorkerLoop({ enabled, concurrency: 2, run: () => runBookingWorkerCycle(pool, owner), onError });
+  const state = { offset: 0 };
+  return startWorkerLoop({
+    enabled,
+    concurrency: 2,
+    run: () => runBookingWorkerCycle(pool, owner, state),
+    onError,
+  });
 }
