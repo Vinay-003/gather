@@ -27,11 +27,18 @@ Treat a missing or expired worker heartbeat as unavailable. Treat
 
 ### Pause a sale
 
-Use the approved admin sale-transition control only after the signed Durable
-Object fence and drain coordinator is available. The current repository can
-persist a pause intent and a drain proof, but does not switch to a successor
-generation. Do not edit PostgreSQL rows by hand or claim the drain succeeded
-from a caller-supplied count.
+Use the approved admin sale-transition control. The coordinator pauses the
+sale in PostgreSQL, persists a drain intent in the Durable Object (new joins
+stop; replay of accepted entries still works), pumps accepted admissions
+through the signed internal endpoint, and only then records the signed
+zero-entry fence proof and creates the successor sale in `DRAFT`. A join that
+was already in flight when the pause committed may still be accepted into the
+old generation; it is drained like every other accepted entry and blocks the
+fence until it resolves. If the coordinator returns `409
+TRANSITION_NOT_DRAINED`, retry the same transition ID later: the Durable
+Object alarm keeps pumping accepted entries between attempts. Do not edit
+PostgreSQL rows by hand or claim the drain succeeded from a caller-supplied
+count.
 
 ### Stuck queue or missing booking result
 
