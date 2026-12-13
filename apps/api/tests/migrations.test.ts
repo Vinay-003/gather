@@ -26,6 +26,12 @@ it("protects all high-demand tables from public data API access", async () => {
     );
     expect(result.rows).toHaveLength(tables.length);
     expect(result.rows.every((row) => row.protected)).toBe(true);
+    const grants = await pool.query<{ public_execute: boolean; owner_execute: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM pg_proc p, LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+        WHERE p.oid='enforce_booking_request_status_transition()'::regprocedure AND a.grantee=0 AND a.privilege_type='EXECUTE') AS public_execute,
+        has_function_privilege(current_user,'enforce_booking_request_status_transition()','EXECUTE') AS owner_execute`,
+    );
+    expect(grants.rows[0]).toEqual({ public_execute: false, owner_execute: true });
   } finally {
     await pool.end();
   }
@@ -61,6 +67,7 @@ it("rolls back an incomplete migration and records it only after a successful re
       "0012_admission_skip_until.sql",
       "0013_rejection_grants.sql",
       "0014_supabase_hardening.sql",
+      "0015_revoke_trigger_execution.sql",
     ]);
     expect(await runMigrations(pool)).toEqual([]);
     expect((await pool.query("SELECT version FROM schema_migrations ORDER BY version")).rows).toEqual([
@@ -77,6 +84,7 @@ it("rolls back an incomplete migration and records it only after a successful re
       { version: "0012_admission_skip_until.sql" },
       { version: "0013_rejection_grants.sql" },
       { version: "0014_supabase_hardening.sql" },
+      { version: "0015_revoke_trigger_execution.sql" },
     ]);
   } finally {
     try {
@@ -136,6 +144,7 @@ it("adds high-demand tables to a populated baseline and preserves inventory and 
       "0012_admission_skip_until.sql",
       "0013_rejection_grants.sql",
       "0014_supabase_hardening.sql",
+      "0015_revoke_trigger_execution.sql",
     ]);
     expect(await runMigrations(pool)).toEqual([]);
     expect((await pool.query("SELECT id, available_seats FROM events")).rows).toEqual([
