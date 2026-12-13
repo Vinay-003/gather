@@ -2,12 +2,20 @@ import { loadWorkspaceEnv } from "./config/local-env.js";
 import { createApp } from "./app.js";
 import { loadConfig } from "./config/env.js";
 import { createPool } from "./infrastructure/db/pool.js";
+import { startBookingWorker } from "./modules/booking-queue/worker.js";
 
 loadWorkspaceEnv();
 const config = loadConfig();
 
 const pool = createPool(config.databaseUrl, config.dbPoolMax, "runtime");
 const app = createApp({ config, pool });
+const worker = startBookingWorker(
+  pool,
+  config.highDemandBookingEnabled && config.bookingWorkerEnabled,
+  () => {
+    console.error("Booking worker cycle failed");
+  },
+);
 
 const server = app.listen(config.port, () => {
   console.log(`Gather API listening on port ${config.port} (${config.nodeEnv})`);
@@ -15,7 +23,8 @@ const server = app.listen(config.port, () => {
 
 async function shutdown(signal: string) {
   console.log(`Received ${signal}, shutting down`);
-  server.close(async () => {
+  const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+  void Promise.all([worker.stop(), closed]).then(async () => {
     await pool.end();
     process.exit(0);
   });
