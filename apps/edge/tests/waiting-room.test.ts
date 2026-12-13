@@ -109,6 +109,98 @@ describe("SQLite waiting room", () => {
       ).toBe(2);
     });
   });
+  it("derives sold-out rejections beyond the cutoff without admitting them", async () => {
+    const { stub, input, sale } = setup();
+    const users = [input(), input(), input()];
+    for (const user of users) expect(await stub.join(user, sale)).toMatchObject({ kind: "entry" });
+    const prepared = await stub.prepareAdmission(sale, { backendHealthy: true, inventoryAvailable: true });
+    if (prepared.kind !== "prepared") throw new Error(prepared.kind);
+    await stub.acknowledgeAdmission({
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      admissionId: prepared.admission.admissionId,
+      bookingRequestId: crypto.randomUUID(),
+    });
+    const cutoff = {
+      id: crypto.randomUUID(),
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      type: "INVENTORY_CHANGED" as const,
+      version: 1,
+      availableSeats: 0,
+      soldOutCutoffSequence: 1,
+    };
+    expect(await stub.receiveResult(cutoff, crypto.randomUUID(), Math.floor(Date.now() / 1000))).toEqual({
+      kind: "applied",
+    });
+    // Admitted at the cutoff: still draining, not derived-rejected.
+    expect(await stub.getEntry(users[0]!)).toMatchObject({ status: "ADMITTED" });
+    for (const user of users.slice(1)) {
+      expect(await stub.getEntry(user)).toMatchObject({
+        status: "REJECTED",
+        failureCode: "INSUFFICIENT_SEATS",
+        bookingRequestId: null,
+        pollAfterMs: null,
+      });
+    }
+    const soldOut = { ...sale, saleStatus: "SOLD_OUT" as const };
+    expect(
+      await stub.prepareAdmission(soldOut, { backendHealthy: true, inventoryAvailable: false }),
+    ).toEqual({ kind: "sold_out" });
+  });
+
+  it("ignores a stale sold-out cutoff that arrives after a newer restock", async () => {
+    const { stub, input, sale } = setup();
+    const first = input();
+    const second = input();
+    await stub.join(first, sale);
+    await stub.join(second, sale);
+    const now = Math.floor(Date.now() / 1000);
+    const base = { eventId: sale.eventId, saleGeneration: sale.saleGeneration, type: "INVENTORY_CHANGED" as const };
+    // Restock (version 2) arrives first, then the delayed sold-out cutoff (version 1).
+    expect(
+      await stub.receiveResult(
+        { ...base, id: crypto.randomUUID(), version: 2, availableSeats: 3 },
+        crypto.randomUUID(),
+        now,
+      ),
+    ).toEqual({ kind: "applied" });
+    expect(
+      await stub.receiveResult(
+        { ...base, id: crypto.randomUUID(), version: 1, availableSeats: 0, soldOutCutoffSequence: 0 },
+        crypto.randomUUID(),
+        now,
+      ),
+    ).toEqual({ kind: "duplicate" });
+    expect(await stub.getEntry(second)).toMatchObject({ status: "WAITING", position: 2 });
+    expect(
+      await stub.prepareAdmission(sale, { backendHealthy: true, inventoryAvailable: true }),
+    ).toMatchObject({ kind: "prepared", admission: { sequenceNumber: 1 } });
+  });
+
+  it("reopens non-admitted entries when a newer inventory version supersedes the cutoff", async () => {
+    const { stub, input, sale } = setup();
+    const first = input();
+    const second = input();
+    await stub.join(first, sale);
+    await stub.join(second, sale);
+    const now = Math.floor(Date.now() / 1000);
+    const base = { eventId: sale.eventId, saleGeneration: sale.saleGeneration, type: "INVENTORY_CHANGED" as const };
+    await stub.receiveResult(
+      { ...base, id: crypto.randomUUID(), version: 1, availableSeats: 0, soldOutCutoffSequence: 0 },
+      crypto.randomUUID(),
+      now,
+    );
+    expect(await stub.getEntry(first)).toMatchObject({ status: "REJECTED", failureCode: "INSUFFICIENT_SEATS" });
+    await stub.receiveResult(
+      { ...base, id: crypto.randomUUID(), version: 2, availableSeats: 2 },
+      crypto.randomUUID(),
+      now,
+    );
+    expect(await stub.getEntry(first)).toMatchObject({ status: "WAITING", position: 1 });
+    expect(await stub.getEntry(second)).toMatchObject({ status: "WAITING", position: 2 });
+  });
+
   it("delivers accepted entries after sale closure for a definitive backend outcome", async () => {
     const { stub, input, sale } = setup();
     expect(await stub.join(input(), sale)).toMatchObject({ kind: "entry" });
