@@ -18,6 +18,9 @@ if (
 const seats = Number(process.env.QUEUED_E2E_SEATS ?? "20");
 if (!Number.isInteger(seats) || seats < 1 || seats > 1000)
   throw new Error("QUEUED_E2E_SEATS must be an integer between 1 and 1000");
+const batchSize = Number(process.env.QUEUED_E2E_BATCH_SIZE ?? "5");
+if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 100)
+  throw new Error("QUEUED_E2E_BATCH_SIZE must be an integer between 1 and 100");
 
 const pool = createPool(databaseUrl, 1);
 const eventId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -55,12 +58,13 @@ try {
     `INSERT INTO event_sales(event_id,sale_generation,is_current,booking_mode,queue_policy,sale_status,
        waiting_room_opens_at,sale_opens_at,sale_closes_at,max_tickets_per_user,admission_batch_size)
      VALUES($1,$2,true,'QUEUED','FIFO','SALE_OPEN',now()-interval '1 hour',now()-interval '30 minutes',
-       now()+interval '1 hour',4,5)
+       now()+interval '1 hour',4,$3)
      ON CONFLICT(event_id,sale_generation) DO UPDATE SET is_current=true, booking_mode='QUEUED',
        queue_policy='FIFO', sale_status='SALE_OPEN', waiting_room_opens_at=now()-interval '1 hour',
        sale_opens_at=now()-interval '30 minutes', sale_closes_at=now()+interval '1 hour', admission_cursor=0,
-       inventory_version=0, sold_out_cutoff_sequence=NULL, sold_out_inventory_version=NULL`,
-    [eventId, saleGeneration],
+       inventory_version=0, sold_out_cutoff_sequence=NULL, sold_out_inventory_version=NULL, admission_batch_size=$3,
+       admission_skip_until=0`,
+    [eventId, saleGeneration, batchSize],
   );
   await pool.query("UPDATE event_sales SET is_current=false WHERE event_id=$1 AND sale_generation<>$2", [
     eventId,

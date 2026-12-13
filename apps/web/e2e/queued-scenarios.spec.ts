@@ -6,6 +6,7 @@ import { expect, type Page, test } from "@playwright/test";
 //   QUEUED_E2E_SEATS=20 QUEUED_E2E_SPEC=queued-scenarios.spec.ts -g "second tab"
 //   QUEUED_E2E_SEATS=20 QUEUED_E2E_SPEC=queued-scenarios.spec.ts -g "admin pauses"
 //   QUEUED_E2E_SEATS=20 QUEUED_E2E_SPEC=queued-scenarios.spec.ts -g "temporary backend outage"
+//   QUEUED_E2E_SEATS=1 QUEUED_E2E_BATCH_SIZE=1 QUEUED_E2E_SPEC=queued-scenarios.spec.ts -g "derived sold-out"
 const stamp = Date.now();
 
 async function register(page: Page, name: string, email: string) {
@@ -61,6 +62,49 @@ test("two browser contexts competing for the last ticket follow FIFO queue prior
     await expect
       .poll(async () => await second.locator("body").innerText(), { timeout: 30_000 })
       .toContain("1 of 1 seats available");
+  } finally {
+    await firstContext.close();
+    await secondContext.close();
+  }
+});
+
+// Requires QUEUED_E2E_SEATS=1 QUEUED_E2E_BATCH_SIZE=1 -g "derived rejection":
+// with an outstanding cap of one, the second user is still WAITING (never
+// admitted) when the first user's confirmation drains the only seat and
+// PostgreSQL records the sold-out cutoff. Their rejection is materialized
+// terminally in the Durable Object; a later cancellation restock must not
+// resurrect it, even though the seat returns to sale.
+test("a derived sold-out rejection stays terminal after a cancellation restock", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const firstContext = await browser.newContext();
+  const secondContext = await browser.newContext();
+  try {
+    const first = await firstContext.newPage();
+    const second = await secondContext.newPage();
+    await register(first, "Derived First", `derived-first-${stamp}@gather.test`);
+    await joinOneTicket(first);
+    await expect(first.getByText("Position 1")).toBeVisible();
+    await register(second, "Derived Second", `derived-second-${stamp}@gather.test`);
+    await joinOneTicket(second);
+    await expect(second.getByText("Position 2")).toBeVisible();
+
+    await expect(first.getByText("Booking confirmed")).toBeVisible({ timeout: 120_000 });
+    await expect(second.getByText("Request could not be completed")).toBeVisible({ timeout: 120_000 });
+    await expect(second.getByText("INSUFFICIENT SEATS")).toBeVisible();
+
+    await first.getByRole("link", { name: "View your bookings" }).click();
+    await first.getByRole("button", { name: "Cancel booking" }).click();
+    await first.getByRole("button", { name: "Yes, cancel booking" }).click();
+    await expect(first.getByText("Cancelled")).toBeVisible({ timeout: 15_000 });
+
+    // The seat is back on sale, but the terminal rejection does not flip back.
+    await second.getByRole("link", { name: "← Event details" }).click();
+    await expect.poll(async () => (await second.locator("body").innerText()), { timeout: 30_000 }).toContain(
+      "1 of 1 seats available",
+    );
+    await second.goBack();
+    await expect(second.getByText("Request could not be completed")).toBeVisible({ timeout: 30_000 });
+    await expect(second.getByText("INSUFFICIENT SEATS")).toBeVisible();
   } finally {
     await firstContext.close();
     await secondContext.close();
