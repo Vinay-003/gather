@@ -67,3 +67,29 @@ it("skips a blocked sale and executes another eligible sale", async () => {
     (await pool.query("SELECT status FROM booking_requests WHERE id=$1", [ready.requestId])).rows[0].status,
   ).toBe("CONFIRMED");
 });
+
+it("eventually reaches later sales if the first candidate page is locked", async () => {
+  const blocked = [];
+  for (let i = 0; i < 32; i++) blocked.push(await fixture(`LOCK${i}`));
+  const ready = await fixture("LATER");
+  await pool.query(
+    "UPDATE booking_requests SET next_attempt_at=now()-interval '1 day' WHERE event_id=ANY($1::uuid[])",
+    [blocked.map((entry) => entry.eventId)],
+  );
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT id FROM events WHERE id=ANY($1::uuid[]) FOR UPDATE", [
+      blocked.map((entry) => entry.eventId),
+    ]);
+    const state = { offset: 0 };
+    expect(await runBookingWorkerCycle(pool, "worker-fair", state)).toBe(false);
+    expect(await runBookingWorkerCycle(pool, "worker-fair", state)).toBe(true);
+    expect(
+      (await pool.query("SELECT status FROM booking_requests WHERE id=$1", [ready.requestId])).rows[0].status,
+    ).toBe("CONFIRMED");
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+  }
+});
