@@ -218,16 +218,28 @@ it("serializes rejection grants against restock and retries an authorized grant 
   for (let i = 0; i < 2; i++) await admitBookingRequest(pool, admissionFor(i));
   const first = await executeNext();
   await executeNext();
-  const version = Number((await pool.query("SELECT sold_out_inventory_version FROM event_sales WHERE event_id=$1", [eventId])).rows[0].sold_out_inventory_version);
+  const version = Number(
+    (await pool.query("SELECT sold_out_inventory_version FROM event_sales WHERE event_id=$1", [eventId]))
+      .rows[0].sold_out_inventory_version,
+  );
   const grant = { eventId, saleGeneration, skipUntilSequence: 4, cutoffVersion: version };
   expect((await signedPost("/internal/sales/admission-skip", grant)).status).toBe(200);
-  const service = new BookingsService(new BookingsRepository(pool), new EventsRepository(pool), pino({ level: "silent" }));
+  const service = new BookingsService(
+    new BookingsRepository(pool),
+    new EventsRepository(pool),
+    pino({ level: "silent" }),
+  );
   if (!first || first.status !== "CONFIRMED") throw new Error("missing confirmation");
   await service.cancel(users[0]!, first.bookingId);
-  expect((await signedPost("/internal/sales/admission-skip", grant)).body).toMatchObject({ admissionSkipUntil: 4 });
+  expect((await signedPost("/internal/sales/admission-skip", grant)).body).toMatchObject({
+    admissionSkipUntil: 4,
+  });
   const stale = await signedPost("/internal/sales/admission-skip", { ...grant, skipUntilSequence: 5 });
   expect(stale.status).toBe(409);
-  expect((await pool.query("SELECT admission_skip_until FROM event_sales WHERE event_id=$1", [eventId])).rows[0].admission_skip_until).toBe("4");
+  expect(
+    (await pool.query("SELECT admission_skip_until FROM event_sales WHERE event_id=$1", [eventId])).rows[0]
+      .admission_skip_until,
+  ).toBe("4");
 });
 
 it("advances the admission-skip watermark so post-restock admissions skip materialized sequences", async () => {
@@ -247,10 +259,6 @@ it("advances the admission-skip watermark so post-restock admissions skip materi
     pino({ level: "silent" }),
   );
   if (!first || first.status !== "CONFIRMED") throw new Error("missing confirmation");
-  await service.cancel(users[0]!, first.bookingId);
-
-  // After reopening, the authority snapshot no longer reports an active cutoff.
-  expect((await signedAuthority()).body.soldOutCutoff).toBeNull();
 
   // Unsigned and wrong-version skip reports are refused.
   const skipBody = { eventId, saleGeneration, skipUntilSequence: 5, cutoffVersion };
@@ -270,12 +278,15 @@ it("advances the admission-skip watermark so post-restock admissions skip materi
   const skipped = await signedPost("/internal/sales/admission-skip", skipBody);
   expect(skipped.status).toBe(200);
   expect(skipped.body).toMatchObject({ admissionSkipUntil: 5 });
-  // Idempotent/monotonic: reporting again does not move backwards.
+  await service.cancel(users[0]!, first.bookingId);
+  expect((await signedAuthority()).body.soldOutCutoff).toBeNull();
+  expect((await signedPost("/internal/sales/admission-skip", skipBody)).status).toBe(200);
+  // A different request after reopening cannot extend a grant.
   const again = await signedPost("/internal/sales/admission-skip", { ...skipBody, skipUntilSequence: 4 });
-  expect(again.body).toMatchObject({ admissionSkipUntil: 5 });
+  expect(again.status).toBe(409);
   // A report at or below the cutoff itself is a no-op returning the watermark.
   const atCutoff = await signedPost("/internal/sales/admission-skip", { ...skipBody, skipUntilSequence: 3 });
-  expect(atCutoff.body).toMatchObject({ admissionSkipUntil: 5 });
+  expect(atCutoff.status).toBe(409);
   // Malformed bodies and foreign generations are refused.
   expect((await signedPost("/internal/sales/admission-skip", { eventId })).status).toBe(400);
   expect(
@@ -304,14 +315,14 @@ it("advances the admission-skip watermark so post-restock admissions skip materi
     admission_cursor: "6",
   });
   expect(Number(sale.sold_out_inventory_version)).toBeGreaterThan(cutoffVersion);
-  // A report carrying the older cycle's cutoff version is still monotonic-safe.
+  // A new report carrying an older cycle's cutoff version is refused.
   const staleCycle = await signedPost("/internal/sales/admission-skip", {
     eventId,
     saleGeneration,
     skipUntilSequence: 7,
     cutoffVersion,
   });
-  expect(staleCycle.body).toMatchObject({ admissionSkipUntil: 7 });
+  expect(staleCycle.status).toBe(409);
 });
 
 it("refuses admission-skip reports for a sale with no recorded cutoff", async () => {

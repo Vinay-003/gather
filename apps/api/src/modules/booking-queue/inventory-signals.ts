@@ -100,14 +100,9 @@ export async function recordSoldOutCutoffIfDrained(
 }
 
 /**
- * Advances the admission-skip watermark after the Durable Object has
- * terminally (persistently) rejected waiting entries beyond a sold-out
- * cutoff. Caller must hold the event lock order (event, then sale) in this
- * transaction, as the admission repository does. Monotonic and idempotent:
- * a report at or below the current watermark returns it unchanged. A cutoff
- * version from the future is impossible and rejected; an older cycle's
- * report is accepted because the watermark only ever covers sequences the
- * Durable Object has itself already materialized as terminal.
+ * Authorizes a bounded sold-out rejection batch under the event/sale locks.
+ * The grant and watermark commit before edge materialization. Exact retries
+ * return the durable grant even if a later restock changed inventory.
  */
 export async function advanceAdmissionSkipInTransaction(client: PoolClient, raw: unknown) {
   const parsed = admissionSkipRequestSchema.safeParse(raw);
@@ -118,25 +113,49 @@ export async function advanceAdmissionSkipInTransaction(client: PoolClient, raw:
     skipUntilSequence: parsed.data.skipUntilSequence,
     cutoffVersion: parsed.data.cutoffVersion,
   };
-  await client.query("SELECT id FROM events WHERE id=$1 FOR UPDATE", [input.eventId]);
+  const event = await client.query<{ available_seats: number }>(
+    "SELECT available_seats FROM events WHERE id=$1 FOR UPDATE",
+    [input.eventId],
+  );
   const sale = await client.query<{
     is_current: boolean;
+    sale_status: string;
+    admission_cursor: string;
+    inventory_version: string;
     sold_out_cutoff_sequence: string | null;
     sold_out_inventory_version: string | null;
     admission_skip_until: string;
   }>(
-    "SELECT is_current,sold_out_cutoff_sequence,sold_out_inventory_version,admission_skip_until FROM event_sales WHERE event_id=$1 AND sale_generation=$2 FOR UPDATE",
+    "SELECT is_current,sale_status,admission_cursor,inventory_version,sold_out_cutoff_sequence,sold_out_inventory_version,admission_skip_until FROM event_sales WHERE event_id=$1 AND sale_generation=$2 FOR UPDATE",
     [input.eventId, input.saleGeneration],
   );
   const row = sale.rows[0];
-  if (!row || !row.is_current) throw AppError.conflict("SALE_GENERATION_MISMATCH", "The sale has changed");
+  if (!row || !row.is_current || !event.rowCount)
+    throw AppError.conflict("SALE_GENERATION_MISMATCH", "The sale has changed");
+  const replay = await client.query(
+    "SELECT 1 FROM sold_out_rejection_grants WHERE event_id=$1 AND sale_generation=$2 AND cutoff_version=$3 AND skip_until_sequence=$4",
+    [input.eventId, input.saleGeneration, input.cutoffVersion, input.skipUntilSequence],
+  );
+  const current = Number(row.admission_skip_until);
+  if (replay.rowCount) return { admissionSkipUntil: current };
   if (row.sold_out_cutoff_sequence === null || row.sold_out_inventory_version === null)
     throw AppError.conflict("NO_SOLD_OUT_CUTOFF", "No sold-out cutoff is recorded for this sale");
-  if (input.cutoffVersion > Number(row.sold_out_inventory_version))
-    throw AppError.conflict("CUTOFF_VERSION_MISMATCH", "Cutoff version is not recognized");
-  const current = Number(row.admission_skip_until);
-  if (input.skipUntilSequence <= current) return { admissionSkipUntil: current };
-  if (input.skipUntilSequence <= Number(row.sold_out_cutoff_sequence)) return { admissionSkipUntil: current };
+  if (
+    row.sale_status !== "SOLD_OUT" ||
+    event.rows[0]!.available_seats !== 0 ||
+    Number(row.inventory_version) !== input.cutoffVersion ||
+    Number(row.sold_out_inventory_version) !== input.cutoffVersion
+  )
+    throw AppError.conflict("CUTOFF_VERSION_MISMATCH", "Sold-out cutoff is no longer current");
+  if (input.skipUntilSequence <= Math.max(current, Number(row.sold_out_cutoff_sequence)))
+    return { admissionSkipUntil: current };
+  const effective = Math.max(current, Number(row.admission_cursor));
+  if (input.skipUntilSequence > effective + 100)
+    throw AppError.validation("Rejection grant exceeds the bounded batch size");
+  await client.query(
+    "INSERT INTO sold_out_rejection_grants(event_id,sale_generation,cutoff_version,skip_until_sequence) VALUES($1,$2,$3,$4)",
+    [input.eventId, input.saleGeneration, input.cutoffVersion, input.skipUntilSequence],
+  );
   await client.query(
     "UPDATE event_sales SET admission_skip_until=$3,updated_at=clock_timestamp() WHERE event_id=$1 AND sale_generation=$2",
     [input.eventId, input.saleGeneration, input.skipUntilSequence],

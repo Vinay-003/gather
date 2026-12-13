@@ -33,6 +33,7 @@ it("rolls back an incomplete migration and records it only after a successful re
       "0010_inventory_change_version.sql",
       "0011_sold_out_cutoff.sql",
       "0012_admission_skip_until.sql",
+      "0013_rejection_grants.sql",
     ]);
     expect(await runMigrations(pool)).toEqual([]);
     expect((await pool.query("SELECT version FROM schema_migrations ORDER BY version")).rows).toEqual([
@@ -47,6 +48,7 @@ it("rolls back an incomplete migration and records it only after a successful re
       { version: "0010_inventory_change_version.sql" },
       { version: "0011_sold_out_cutoff.sql" },
       { version: "0012_admission_skip_until.sql" },
+      { version: "0013_rejection_grants.sql" },
     ]);
   } finally {
     try {
@@ -104,6 +106,7 @@ it("adds high-demand tables to a populated baseline and preserves inventory and 
       "0010_inventory_change_version.sql",
       "0011_sold_out_cutoff.sql",
       "0012_admission_skip_until.sql",
+      "0013_rejection_grants.sql",
     ]);
     expect(await runMigrations(pool)).toEqual([]);
     expect((await pool.query("SELECT id, available_seats FROM events")).rows).toEqual([
