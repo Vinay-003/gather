@@ -108,6 +108,18 @@ it("recovers accepted admissions during a paused drain and rejects new work afte
   });
 });
 
+it("terminally rejects an accepted waiting entry when the sale closes naturally", async () => {
+  await pool.query(
+    "UPDATE event_sales SET sale_status='CLOSED', sale_closes_at=now()-interval '1 second' WHERE event_id=$1",
+    [eventId],
+  );
+  const entry = input();
+  await expect(admitBookingRequest(pool, entry)).resolves.toMatchObject({ admissionId: entry.admissionId });
+  const claim = await claimNextForSale(pool, eventId, saleGeneration, "closing-worker", 30);
+  if (!claim) throw new Error("missing claim");
+  expect(await executeClaim(pool, claim)).toEqual({ status: "REJECTED", failureCode: "SALE_CLOSED" });
+});
+
 it("drains an accepted entry after its sale closes and records a terminal rejection", async () => {
   const transitionId = randomUUID();
   await beginSaleTransition(pool, { eventId, saleGeneration, transitionId });
