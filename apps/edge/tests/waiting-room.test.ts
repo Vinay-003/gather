@@ -109,7 +109,7 @@ describe("SQLite waiting room", () => {
       ).toBe(2);
     });
   });
-  it("derives sold-out rejections beyond the cutoff without admitting them", async () => {
+  it("keeps sold-out entries waiting without admitting them or reporting a terminal rejection", async () => {
     const { stub, input, sale } = setup();
     const users = [input(), input(), input()];
     for (const user of users) expect(await stub.join(user, sale)).toMatchObject({ kind: "entry" });
@@ -137,10 +137,9 @@ describe("SQLite waiting room", () => {
     expect(await stub.getEntry(users[0]!)).toMatchObject({ status: "ADMITTED" });
     for (const user of users.slice(1)) {
       expect(await stub.getEntry(user)).toMatchObject({
-        status: "REJECTED",
-        failureCode: "INSUFFICIENT_SEATS",
+        status: "WAITING",
+        failureCode: null,
         bookingRequestId: null,
-        pollAfterMs: null,
       });
     }
     const soldOut = { ...sale, saleStatus: "SOLD_OUT" as const };
@@ -200,8 +199,8 @@ describe("SQLite waiting room", () => {
       now,
     );
     expect(await stub.getEntry(first)).toMatchObject({
-      status: "REJECTED",
-      failureCode: "INSUFFICIENT_SEATS",
+      status: "WAITING",
+      failureCode: null,
     });
     await stub.receiveResult(
       { ...base, id: crypto.randomUUID(), version: 2, availableSeats: 2 },

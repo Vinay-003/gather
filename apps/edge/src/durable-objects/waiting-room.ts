@@ -272,19 +272,9 @@ export class WaitingRoom extends DurableObject {
   }
 
   #unresolvedCount(): number {
-    const cutoff = this.#cutoff();
-    if (!cutoff)
-      return this.ctx.storage.sql
-        .exec<{ count: number }>(
-          "SELECT COUNT(*) AS count FROM waiting_entries WHERE status NOT IN ('CONFIRMED','REJECTED')",
-        )
-        .one().count;
     return this.ctx.storage.sql
       .exec<{ count: number }>(
-        `SELECT COUNT(*) AS count FROM waiting_entries
-         WHERE status NOT IN ('CONFIRMED','REJECTED')
-           AND NOT (status = 'WAITING' AND sequence_number > ?)`,
-        cutoff.sequence,
+        "SELECT COUNT(*) AS count FROM waiting_entries WHERE status NOT IN ('CONFIRMED','REJECTED')",
       )
       .one().count;
   }
@@ -397,24 +387,7 @@ export class WaitingRoom extends DurableObject {
         ? { ...base, status: "CONFIRMED", bookingId: result.bookingId, failureCode: null }
         : { ...base, status: "REJECTED", bookingId: null, failureCode: result.failureCode };
     }
-    // Derived sold-out rejection: never admitted to PostgreSQL, so no
-    // booking request exists. Derivation is not persisted; a newer inventory
-    // version that clears the cutoff restores the waiting entry.
-    const cutoff = this.#cutoff();
-    if (row.status === "WAITING" && cutoff && row.sequence_number > cutoff.sequence) {
-      return {
-        eventId: identity.eventId,
-        saleGeneration: identity.saleGeneration,
-        entryId: row.id,
-        requestedQuantity: row.requested_quantity,
-        status: "REJECTED",
-        failureCode: "INSUFFICIENT_SEATS",
-        bookingId: null,
-        bookingRequestId: null,
-        position: null,
-        pollAfterMs: null,
-      };
-    }
+    // A cutoff pauses admission; only a durable booking result is terminal.
     const position = Math.max(1, row.sequence_number - this.#state().admission_cursor);
     const base = {
       eventId: identity.eventId,
