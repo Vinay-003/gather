@@ -47,3 +47,17 @@ it("backs off after errors and resets after success", async () => {
   expect(run).toHaveBeenCalledTimes(3);
   await worker.stop();
 });
+
+it("backs off when all slots report no work and resets when work appears", async () => {
+  vi.useFakeTimers();
+  const run = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValue(false);
+  const worker = startWorkerLoop({ enabled: true, run, concurrency: 1, intervalMs: 100, maxBackoffMs: 400 });
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(199);
+  expect(run).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(run).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(run).toHaveBeenCalledTimes(3);
+  await worker.stop();
+});
