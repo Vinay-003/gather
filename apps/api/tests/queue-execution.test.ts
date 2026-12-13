@@ -3,7 +3,7 @@ import { afterAll, beforeEach, expect, it } from "vitest";
 import { makePool, resetDb } from "./helpers.js";
 import { admitBookingRequest } from "../src/modules/booking-queue/admission-repository.js";
 import { claimNextForSale } from "../src/modules/booking-queue/lease-repository.js";
-import { executeClaim } from "../src/modules/booking-queue/execution.js";
+import { executeClaim, recoverExecutionOutcome } from "../src/modules/booking-queue/execution.js";
 
 const pool = makePool(8);
 const eventId = randomUUID(),
@@ -39,6 +39,46 @@ beforeEach(async () => {
   requestId = admission.bookingRequestId;
 });
 afterAll(async () => pool.end());
+
+it("returns paused work to delayed retry and recovers it after reopening", async () => {
+  await pool.query("UPDATE event_sales SET sale_status='PAUSED' WHERE event_id=$1", [eventId]);
+  const claim = await claimNextForSale(pool, eventId, saleGeneration, "worker", 30);
+  if (!claim) throw new Error("missing claim");
+  expect(await executeClaim(pool, claim)).toBeNull();
+  expect(
+    (
+      await pool.query(
+        "SELECT status,lease_owner,next_attempt_at > clock_timestamp() AS delayed FROM booking_requests WHERE id=$1",
+        [requestId],
+      )
+    ).rows[0],
+  ).toMatchObject({ status: "RETRY_PENDING", lease_owner: null, delayed: true });
+  expect(await claimNextForSale(pool, eventId, saleGeneration, "worker2", 30)).toBeNull();
+  await pool.query("UPDATE event_sales SET sale_status='SALE_OPEN' WHERE event_id=$1", [eventId]);
+  await pool.query("UPDATE booking_requests SET next_attempt_at=now() WHERE id=$1", [requestId]);
+  const next = await claimNextForSale(pool, eventId, saleGeneration, "worker2", 30);
+  if (!next) throw new Error("missing retry");
+  expect(await executeClaim(pool, claim)).toBeNull();
+  expect(await executeClaim(pool, next)).toMatchObject({ status: "CONFIRMED" });
+});
+
+it("checks authoritative inventory for sold-out sales", async () => {
+  await pool.query("UPDATE event_sales SET sale_status='SOLD_OUT' WHERE event_id=$1", [eventId]);
+  const claim = await claimNextForSale(pool, eventId, saleGeneration, "worker", 30);
+  if (!claim) throw new Error("missing claim");
+  expect(await executeClaim(pool, claim)).toMatchObject({ status: "CONFIRMED" });
+});
+
+it("recovers a committed outcome after its response was lost without repeating effects", async () => {
+  const claim = await claimNextForSale(pool, eventId, saleGeneration, "worker", 30);
+  if (!claim) throw new Error("missing claim");
+  const result = await executeClaim(pool, claim);
+  expect(result).toMatchObject({ status: "CONFIRMED" });
+  expect(await recoverExecutionOutcome(pool, claim)).toEqual(result);
+  expect(await recoverExecutionOutcome(pool, { ...claim, eventId: randomUUID() })).toBeNull();
+  expect((await pool.query("SELECT count(*)::int AS count FROM bookings")).rows[0].count).toBe(1);
+  expect((await pool.query("SELECT count(*)::int AS count FROM booking_outbox")).rows[0].count).toBe(1);
+});
 
 it("atomically confirms one booking, inventory and outbox with fenced duplicate execution", async () => {
   const claim = await claimNextForSale(pool, eventId, saleGeneration, "worker", 30);
