@@ -38,6 +38,34 @@ function setup(eventId = crypto.randomUUID(), saleGeneration = crypto.randomUUID
 }
 
 describe("SQLite waiting room", () => {
+  it("durably deduplicates inventory notifications and never rolls the version backward", async () => {
+    const { stub, getStub, sale } = setup();
+    const now = Math.floor(Date.now() / 1000);
+    const signal = {
+      id: crypto.randomUUID(),
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      type: "INVENTORY_CHANGED" as const,
+      version: 2,
+      availableSeats: 4,
+    };
+    expect(await stub.receiveResult(signal, crypto.randomUUID(), now)).toEqual({ kind: "applied" });
+    expect(await stub.receiveResult(signal, crypto.randomUUID(), now)).toEqual({ kind: "duplicate" });
+    await evictDurableObject(stub);
+    expect(
+      await getStub().receiveResult(
+        { ...signal, id: crypto.randomUUID(), version: 1, availableSeats: 0 },
+        crypto.randomUUID(),
+        now,
+      ),
+    ).toEqual({ kind: "duplicate" });
+    await runInDurableObject(getStub(), (_instance, state) => {
+      expect(
+        state.storage.sql.exec<{ version: number }>("SELECT version FROM sale_notifications WHERE id=1").one()
+          .version,
+      ).toBe(2);
+    });
+  });
   it("delivers accepted entries after sale closure for a definitive backend outcome", async () => {
     const { stub, input, sale } = setup();
     expect(await stub.join(input(), sale)).toMatchObject({ kind: "entry" });
