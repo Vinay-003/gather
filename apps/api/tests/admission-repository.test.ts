@@ -108,6 +108,22 @@ it("recovers accepted admissions during a paused drain and rejects new work afte
   });
 });
 
+it("drains an accepted entry after its sale closes and records a terminal rejection", async () => {
+  const transitionId = randomUUID();
+  await beginSaleTransition(pool, { eventId, saleGeneration, transitionId });
+  await pool.query("UPDATE event_sales SET sale_closes_at=now()-interval '1 second' WHERE event_id=$1", [
+    eventId,
+  ]);
+  const entry = input();
+  await expect(admitBookingRequest(pool, entry)).resolves.toMatchObject({ admissionId: entry.admissionId });
+  const claim = await claimNextForSale(pool, eventId, saleGeneration, "drain", 30);
+  if (!claim) throw new Error("missing drain claim");
+  expect(await executeClaim(pool, claim)).toEqual({ status: "REJECTED", failureCode: "SALE_CLOSED" });
+  await pool.query("UPDATE booking_outbox SET delivered_at=now() WHERE event_id=$1", [eventId]);
+  await recordSaleTransitionFence(pool, { eventId, saleGeneration, transitionId, unresolvedEntries: 0 });
+  await expect(admitBookingRequest(pool, input(2))).rejects.toMatchObject({ code: "SALE_NOT_OPEN" });
+});
+
 it("never accepts a later admission ahead of its predecessor across connections", async () => {
   const first = input();
   const secondUser = randomUUID();
