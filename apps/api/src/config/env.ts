@@ -19,6 +19,7 @@ const envSchema = z.object({
   BOOKING_WORKER_ENABLED: featureFlag,
   OUTBOX_DISPATCHER_ENABLED: featureFlag,
   TURNSTILE_ENABLED: featureFlag,
+  NONCE_CLEANUP_ENABLED: featureFlag,
   INTERNAL_ADMISSION_KEYS: z.string().optional(),
 });
 
@@ -36,6 +37,7 @@ export interface Config {
   bookingWorkerEnabled: boolean;
   outboxDispatcherEnabled: boolean;
   turnstileEnabled: boolean;
+  nonceCleanupEnabled: boolean;
   internalAdmissionKeys: { id: string; secret: Uint8Array }[];
 }
 
@@ -60,6 +62,7 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
     OUTBOX_DISPATCHER_ENABLED:
       overrides.outboxDispatcherEnabled?.toString() ?? process.env.OUTBOX_DISPATCHER_ENABLED,
     TURNSTILE_ENABLED: overrides.turnstileEnabled?.toString() ?? process.env.TURNSTILE_ENABLED,
+    NONCE_CLEANUP_ENABLED: overrides.nonceCleanupEnabled?.toString() ?? process.env.NONCE_CLEANUP_ENABLED,
     INTERNAL_ADMISSION_KEYS: process.env.INTERNAL_ADMISSION_KEYS,
   };
   const parsed = envSchema.safeParse(raw);
@@ -110,6 +113,7 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
     bookingWorkerEnabled: e.BOOKING_WORKER_ENABLED,
     outboxDispatcherEnabled: e.OUTBOX_DISPATCHER_ENABLED,
     turnstileEnabled: e.TURNSTILE_ENABLED,
+    nonceCleanupEnabled: e.NONCE_CLEANUP_ENABLED,
     internalAdmissionKeys,
   };
 }
