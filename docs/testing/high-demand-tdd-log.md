@@ -48,6 +48,7 @@ At this point the worker and Durable Object did not exist. Schema checks alone d
 | --- | --- | --- | --- |
 | Persist and acknowledge one FIFO admission head | `3e8246e` | `cd3269e` | Worker-runtime SQLite tests cover concurrent retries, eviction, stable admission identity, ordered acknowledgment and bounded outstanding requests. Delivery and scheduling are not wired. |
 | Recover a prepared head after a pause | `d3db106` | `be0367d` | Worker tests cover recovery after pause and eviction without allowing a new admission. |
+| Deliver the ordered head using signed retries | `768deeb` | `9850764` | Worker tests cover stable admission identity, fresh nonces and uncertain acknowledgments; `9cc0f7a` fixes a deadline race. Live Worker-to-PostgreSQL integration is pending. |
 | Block new direct bookings for queued sales | `8ccd171` | `f2aa04e` | PostgreSQL-backed API test verifies new bookings are rejected, prior confirmed retries replay and inventory remains unchanged. Sale transitions must acquire the event lock too. |
 
 ## Phase 6 service authentication foundation (in progress)
@@ -57,10 +58,12 @@ At this point the worker and Durable Object did not exist. Schema checks alone d
 | Sign and verify bounded internal requests | `47ef69c` | `8bd408c` | Contract tests cover canonical request integrity, timestamps and keys. The admission endpoint subsequently integrated fixed peer verification and transactional nonce claims. |
 | Claim nonces transactionally | `7fb3e68` | `1356bbd` | PostgreSQL tests cover concurrent claims, rollback and bounded cleanup. Scheduled cleanup remains pending. |
 | Authenticate internal admissions | `0a4051b` | `52bedce` | PostgreSQL API tests verify raw-body signatures, nonce replay, retries and rollback. Concurrent replay is covered in `6f51dc3`. |
-| Reject malformed internal bodies | `99ce4ca` | `3ca9335` | Tests cover disabled configuration, 413 for oversized input and 415 for compressed input. A dedicated body-read deadline is pending. |
+| Reject malformed internal bodies | `99ce4ca` | `3ca9335` | Tests cover disabled configuration, 413 for oversized input and 415 for compressed input. |
+| Bound internal request body time | `b17443a` | `dcd11e1` | A real local TCP test stalls an upload and verifies a 408 response. |
 
 ## Phase 7 execution queue foundation (in progress)
 
 | Behavior | RED | GREEN | Evidence |
 | --- | --- | --- | --- |
 | Persist ordered admissions | `c7ec65f` | `8b2de54` | PostgreSQL tests exercise contiguous order, exact replay and conflicts. Concurrent admission ordering is tested in `a4ff8c1`. Execution worker and delivery are pending. |
+| Claim FIFO execution leases and fence stale owners | `5a9253c` | `d23bd60` | PostgreSQL tests exercise competing connections, delayed heads, expiry and another event. Booking effects and multi-process recovery remain to be tested. |
