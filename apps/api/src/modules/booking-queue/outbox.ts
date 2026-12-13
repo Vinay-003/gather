@@ -71,11 +71,17 @@ export async function deliverOutbox(
     key: InternalSigningKey;
     send: (request: Request) => Promise<Response>;
     timeoutMs?: number;
+    allowLocalHttp?: boolean;
   },
 ): Promise<"delivered" | "retry" | "lost_lease"> {
   const origin = new URL(options.origin);
   if (
-    origin.protocol !== "https:" ||
+    (origin.protocol !== "https:" &&
+      !(
+        options.allowLocalHttp &&
+        origin.protocol === "http:" &&
+        /^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(origin.hostname)
+      )) ||
     origin.username ||
     origin.password ||
     origin.pathname !== "/" ||

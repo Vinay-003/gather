@@ -51,6 +51,21 @@ it("fails closed if an enabled dispatcher lacks a secure endpoint and directiona
       OUTBOX_SIGNING_KEY: `api1:${"ab".repeat(32)}`,
     }),
   ).toMatchObject({ origin: "https://edge.example", key: { id: "api1" } });
+  // Loopback HTTP is development-only, matching the edge gateway posture.
+  expect(
+    loadOutboxTransport({
+      NODE_ENV: "development",
+      OUTBOX_EDGE_ORIGIN: "http://127.0.0.1:8809",
+      OUTBOX_SIGNING_KEY: `api1:${"ab".repeat(32)}`,
+    }),
+  ).toMatchObject({ origin: "http://127.0.0.1:8809", key: { id: "api1" } });
+  expect(() =>
+    loadOutboxTransport({
+      NODE_ENV: "development",
+      OUTBOX_EDGE_ORIGIN: "http://edge.example",
+      OUTBOX_SIGNING_KEY: `api1:${"ab".repeat(32)}`,
+    }),
+  ).toThrow();
 });
 
 it("delivers one due message with a signed request and marks it durable", async () => {

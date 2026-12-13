@@ -7,6 +7,9 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const testDbUrl = testDatabaseUrl();
 const persistenceDir = `.wrangler-queued-e2e-${process.pid}-${Date.now()}`;
 export { testDbUrl };
+// Directional local-only signing keys; admission and result keys must differ.
+export const queuedEdgeKey = `edge1:${"08".repeat(32)}`;
+export const queuedResultKey = `api1:${"09".repeat(32)}`;
 const apiEnv = {
   DATABASE_URL: testDbUrl,
   JWT_SECRET: "e2e-test-secret-for-local-runs-only-32bytes",
@@ -14,6 +17,12 @@ const apiEnv = {
   PORT: "4000",
   NODE_ENV: "development",
   LOG_LEVEL: "silent",
+  HIGH_DEMAND_BOOKING_ENABLED: "true",
+  BOOKING_WORKER_ENABLED: "true",
+  OUTBOX_DISPATCHER_ENABLED: "true",
+  INTERNAL_ADMISSION_KEYS: queuedEdgeKey,
+  OUTBOX_SIGNING_KEY: queuedResultKey,
+  OUTBOX_EDGE_ORIGIN: "http://127.0.0.1:8809",
 };
 
 export default defineConfig({
@@ -35,7 +44,7 @@ export default defineConfig({
       env: apiEnv,
     },
     {
-      command: `corepack pnpm exec wrangler dev --ip 127.0.0.1 --port 8809 --persist-to ${persistenceDir} --var LOCAL_DEVELOPMENT:true --var BACKEND_ORIGIN:http://127.0.0.1:4000 --var FRONTEND_ORIGIN:http://localhost:4173 --var JWT_SECRET:e2e-test-secret-for-local-runs-only-32bytes --var JWT_ISSUER:gather --var JWT_AUDIENCE:gather-web --var HIGH_DEMAND_BOOKING_ENABLED:true --var TURNSTILE_ENABLED:false --var RATE_LIMIT_ENABLED:false`,
+      command: `corepack pnpm exec wrangler dev --ip 127.0.0.1 --port 8809 --persist-to ${persistenceDir} --var LOCAL_DEVELOPMENT:true --var BACKEND_ORIGIN:http://127.0.0.1:4000 --var FRONTEND_ORIGIN:http://localhost:4173 --var JWT_SECRET:e2e-test-secret-for-local-runs-only-32bytes --var JWT_ISSUER:gather --var JWT_AUDIENCE:gather-web --var HIGH_DEMAND_BOOKING_ENABLED:true --var ADMISSION_ALARM_ENABLED:true --var INTERNAL_ADMISSION_KEYS:${queuedEdgeKey} --var INTERNAL_RESULT_KEYS:${queuedResultKey} --var TURNSTILE_ENABLED:false --var RATE_LIMIT_ENABLED:false`,
       cwd: join(root, "apps/edge"),
       url: "http://localhost:8809/health/live",
       reuseExistingServer: false,

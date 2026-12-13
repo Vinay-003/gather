@@ -8,6 +8,7 @@ export type OutboxTransport = {
   origin: string;
   key: InternalSigningKey;
   send: (request: Request) => Promise<Response>;
+  allowLocalHttp?: boolean;
 };
 
 /** A separate directional key is mandatory for the API-to-edge channel. */
@@ -21,8 +22,11 @@ export function loadOutboxTransport(env: Record<string, string | undefined>): Ou
   } catch {
     throw new Error("Invalid outbox origin");
   }
+  const loopback = /^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(url.hostname);
+  const protocolAllowed =
+    url.protocol === "https:" || (env.NODE_ENV === "development" && url.protocol === "http:" && loopback);
   if (
-    url.protocol !== "https:" ||
+    !protocolAllowed ||
     url.username ||
     url.password ||
     url.pathname !== "/" ||
@@ -40,7 +44,12 @@ export function loadOutboxTransport(env: Record<string, string | undefined>): Ou
     !/^(?:[0-9a-f]{2}){32,64}$/.test(secret)
   )
     throw new Error("Invalid outbox signing key");
-  return { origin, key: { id, secret: Uint8Array.from(Buffer.from(secret, "hex")) }, send: fetch };
+  return {
+    origin,
+    key: { id, secret: Uint8Array.from(Buffer.from(secret, "hex")) },
+    send: fetch,
+    allowLocalHttp: env.NODE_ENV === "development",
+  };
 }
 
 export async function runOutboxCycle(

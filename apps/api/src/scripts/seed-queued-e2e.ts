@@ -1,11 +1,34 @@
 import { createPool } from "../infrastructure/db/pool.js";
-import { testDatabaseUrl } from "../../tests/database-url.js";
+import { loadWorkspaceEnv } from "../config/local-env.js";
 
-const pool = createPool(testDatabaseUrl(), 1);
+loadWorkspaceEnv();
+const databaseUrl = process.env.TEST_DATABASE_URL;
+if (!databaseUrl) throw new Error("Set TEST_DATABASE_URL to a dedicated test database");
+const parsed = new URL(databaseUrl);
+if (
+  !["postgres:", "postgresql:"].includes(parsed.protocol) ||
+  !parsed.hostname ||
+  !decodeURIComponent(parsed.pathname.slice(1)).endsWith("_test") ||
+  ["database", "host", "port", "options"].some((key) => parsed.searchParams.has(key))
+) {
+  throw new Error("TEST_DATABASE_URL must identify a dedicated PostgreSQL database ending in _test");
+}
+
+const pool = createPool(databaseUrl, 1);
 const eventId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const saleGeneration = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 try {
+  // Repeatable fixture: a prior run's admissions must not move the cursor.
+  await pool.query("DELETE FROM booking_outbox WHERE event_id=$1 AND sale_generation=$2", [
+    eventId,
+    saleGeneration,
+  ]);
+  await pool.query("DELETE FROM booking_requests WHERE event_id=$1 AND sale_generation=$2", [
+    eventId,
+    saleGeneration,
+  ]);
+  await pool.query("DELETE FROM bookings WHERE event_id=$1", [eventId]);
   await pool.query(
     `INSERT INTO events(id,code,name,venue,category,starts_at,price_paise,capacity,available_seats,description)
      VALUES($1,'QUEUE-E2E','Queue Journey Test','Local Test Hall','CONCERT',now()+interval '1 day',10000,20,20,'Disposable local browser fixture')
@@ -19,7 +42,7 @@ try {
        now()+interval '1 hour',4,5)
      ON CONFLICT(event_id,sale_generation) DO UPDATE SET is_current=true, booking_mode='QUEUED',
        queue_policy='FIFO', sale_status='SALE_OPEN', waiting_room_opens_at=now()-interval '1 hour',
-       sale_opens_at=now()-interval '30 minutes', sale_closes_at=now()+interval '1 hour'`,
+       sale_opens_at=now()-interval '30 minutes', sale_closes_at=now()+interval '1 hour', admission_cursor=0`,
     [eventId, saleGeneration],
   );
   await pool.query("UPDATE event_sales SET is_current=false WHERE event_id=$1 AND sale_generation<>$2", [

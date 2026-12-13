@@ -13,7 +13,9 @@ export async function resetDb(pool: Pool): Promise<void> {
   const { rows } = await pool.query<{ name: string }>("SELECT current_database() AS name");
   assertTestDatabase(rows[0]?.name);
   await runMigrations(pool);
-  await pool.query("TRUNCATE bookings, events, users RESTART IDENTITY CASCADE");
+  await pool.query(
+    "TRUNCATE bookings, events, users, booking_worker_heartbeats RESTART IDENTITY CASCADE",
+  );
 }
 
 /** Canonical secret for the test harness; tests mint tokens with this. */
