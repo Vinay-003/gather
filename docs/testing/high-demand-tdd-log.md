@@ -77,3 +77,11 @@ At this point the worker and Durable Object did not exist. Schema checks alone d
 | Enforce opening time and avoid direct idempotency-key collisions | `76c0000` | `e1a8cfa` | PostgreSQL tests cover a future opening and a client key matching the queue request ID. |
 
 The signed informational sale snapshot was added in `8297303` / `f17c580`. It does not establish worker capacity or fence future sale changes. Automatic admission remains disabled.
+
+| Behavior | RED | GREEN | Evidence |
+| --- | --- | --- | --- |
+| Verify 300-seat concurrent execution capacity | `50e4b1c` | `92a32c1` | Real PostgreSQL with independent worker cycles confirmed 300 bookings/outbox rows, no remaining seats and the inventory invariant. |
+| Reject stale lease writes and serialize cancellation | `53ca417` | `53ca417` | Real PostgreSQL tests hold an event lock past lease expiry and race the existing cancellation service against queued execution. |
+| Persist and verify sale-transition drain proof | `e29af1c` | `9090223` | Signed Edge assertion claims a nonce transactionally; PostgreSQL also requires paused sale, matching transition ID, zero unresolved requests and delivered outbox. This does not switch generations. |
+| Prune expired internal nonces in bounded cycles | `9df1f64` | `e118d7b` | Worker/config tests cover flag gating, bounded batches and graceful shutdown. |
+| Arm a fail-closed admission wakeup before acknowledging join | `50e4b1c` | `e8dcead` | Worker tests verify the alarm is persisted before the waiting entry. Alarm dispatch remains intentionally disabled. |
