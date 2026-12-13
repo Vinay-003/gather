@@ -52,9 +52,9 @@ export async function admitBookingRequestInTransaction(client: PoolClient, raw: 
     }>(
       `SELECT s.admission_cursor, s.max_tickets_per_user,
         (s.is_current AND s.booking_mode='QUEUED'
-          AND ((s.sale_status='SALE_OPEN' AND s.sale_opens_at <= clock_timestamp()
-            AND s.sale_closes_at > clock_timestamp() AND e.deleted_at IS NULL
-            AND e.starts_at > clock_timestamp()) OR (s.sale_status='PAUSED' AND EXISTS (
+          AND ((s.sale_status='SALE_OPEN' AND s.sale_opens_at <= clock_timestamp())
+            OR s.sale_status IN ('CLOSED','SOLD_OUT')
+            OR (s.sale_status='PAUSED' AND EXISTS (
               SELECT 1 FROM sale_transitions t WHERE t.event_id=s.event_id
                 AND t.sale_generation=s.sale_generation AND t.fenced_at IS NULL
             )))) AS eligible
