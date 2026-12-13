@@ -5,6 +5,21 @@ import { type ExecutionClaim, withCurrentClaim } from "./lease-repository.js";
 
 type Outcome = { status: "CONFIRMED"; bookingId: string } | { status: "REJECTED"; failureCode: string };
 
+/** Recover an outcome after an uncertain commit without performing any booking effects. */
+export async function recoverExecutionOutcome(pool: Pool, claim: ExecutionClaim): Promise<Outcome | null> {
+  const result = await pool.query<{ status: string; booking_id: string | null; failure_code: string | null }>(
+    `SELECT status, booking_id, failure_code FROM booking_requests
+     WHERE id=$1 AND event_id=$2 AND sale_generation=$3 AND sequence_number=$4`,
+    [claim.requestId, claim.eventId, claim.saleGeneration, claim.sequenceNumber],
+  );
+  const row = result.rows[0];
+  if (row?.status === "CONFIRMED" && row.booking_id)
+    return { status: "CONFIRMED", bookingId: row.booking_id };
+  if (row?.status === "REJECTED" && row.failure_code)
+    return { status: "REJECTED", failureCode: row.failure_code };
+  return null;
+}
+
 /** Executes and records an outcome under event -> sale -> request locks; no network calls. */
 export async function executeClaim(pool: Pool, claim: ExecutionClaim): Promise<Outcome | null> {
   return withCurrentClaim(pool, claim, async (client) => {
@@ -36,14 +51,19 @@ export async function executeClaim(pool: Pool, claim: ExecutionClaim): Promise<O
     );
     const row = result.rows[0];
     if (!row) throw new Error("Claimed request disappeared");
-    if (row.sale_status === "PAUSED") return null;
     let failureCode: string | null = null;
     if (row.deleted) failureCode = "EVENT_NOT_FOUND";
     else if (!row.is_current || row.booking_mode !== "QUEUED") failureCode = "SALE_GENERATION_MISMATCH";
     else if (row.started) failureCode = "EVENT_ALREADY_STARTED";
     else if (row.sale_closed || row.sale_status === "CLOSED") failureCode = "SALE_CLOSED";
-    else if (row.sale_status !== "SALE_OPEN" || row.sale_not_open) return null;
-    else {
+    else if ((row.sale_status !== "SALE_OPEN" && row.sale_status !== "SOLD_OUT") || row.sale_not_open) {
+      await client.query(
+        `UPDATE booking_requests SET status='RETRY_PENDING', lease_owner=NULL, lease_expires_at=NULL,
+          next_attempt_at=clock_timestamp()+interval '5 seconds', updated_at=clock_timestamp() WHERE id=$1`,
+        [claim.requestId],
+      );
+      return null;
+    } else {
       const existing = await client.query<{ quantity: string }>(
         "SELECT COALESCE(SUM(tickets),0)::text AS quantity FROM bookings WHERE event_id=$1 AND user_id=$2 AND status='CONFIRMED'",
         [claim.eventId, row.user_id],
