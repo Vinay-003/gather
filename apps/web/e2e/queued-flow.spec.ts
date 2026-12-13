@@ -22,6 +22,7 @@ test("customer joins a queued sale and is admitted through to a confirmed bookin
     if (response.url().startsWith("http://localhost:8809/api/")) gatewayResponses.push(response.status());
     if (response.url().endsWith("/waiting-room/join")) joins++;
   });
+  await page.getByPlaceholder("Search by event name or venue").fill("Queue Journey Test");
   await page.getByRole("link", { name: "View Queue Journey Test" }).click();
   await expect(page.getByRole("heading", { name: "Queue Journey Test" })).toBeVisible();
   await expect(page.getByText("High-demand sale")).toBeVisible();

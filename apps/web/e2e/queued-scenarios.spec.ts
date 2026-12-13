@@ -18,6 +18,7 @@ async function register(page: Page, name: string, email: string) {
 }
 
 async function joinOneTicket(page: Page) {
+  await page.getByPlaceholder("Search by event name or venue").fill("Queue Journey Test");
   await page.getByRole("link", { name: "View Queue Journey Test" }).click();
   await expect(page.getByRole("heading", { name: "Queue Journey Test" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Join waiting room" })).toBeEnabled();

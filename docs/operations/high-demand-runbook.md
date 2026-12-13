@@ -20,8 +20,38 @@ seat reservation.
   the Cloudflare alarm, Durable Object state or cross-system generation fence.
 
 Use the protected endpoint to distinguish process, database and worker health.
-Treat a missing or expired worker heartbeat as unavailable. Treat
-`admission.enabled: false` as a hard stop for new queued admission.
+Treat a missing or expired worker heartbeat as unavailable. The `admission`
+field describes API-side admission flags only; actual admission is driven by
+the Durable Object alarm when `ADMISSION_ALARM_ENABLED` is set on the Worker,
+so confirm edge health from the Worker deployment as well.
+
+Per-sale detail is available to admins at
+`GET /api/admin/events/:id/queue-metrics`: admitted-request counts by status,
+oldest unresolved age, retries, expired leases, last-minute admission and
+completion counts, outbox backlog, inventory version, any sold-out cutoff, and
+the unfenced transition ID while a drain is in progress. Waiting-room depth
+stored only in the Durable Object, database lock-wait time, and FIFO-violation
+counters are not measurable from PostgreSQL snapshots and are not reported.
+
+## Sold-out cutoff and reopening
+
+When PostgreSQL authoritatively observes zero seats — either the execution
+transaction that drains the last seat or a signed sale-authority snapshot —
+it records `sale_status='SOLD_OUT'`, `sold_out_cutoff_sequence` (the admission
+cursor at that moment), and `sold_out_inventory_version`, and publishes an
+`INVENTORY_CHANGED` outbox event carrying the cutoff, all under the event row
+lock. Admissions beyond the cutoff are refused in PostgreSQL; the Durable
+Object derives `REJECTED / INSUFFICIENT_SEATS` for those non-admitted entries
+without individual inventory transactions. Requests already admitted at or
+below the cutoff still drain through PostgreSQL individually.
+
+A cancellation or seat addition commits under the same event lock, bumps the
+inventory version, and — inside the sale window with no open transition —
+reopens the sale and clears the cutoff. A stale cutoff notification arriving
+after the restock version is ignored by version order. Entries that already
+received a definitive terminal rejection are not converted into bookings;
+reopening serves the remaining non-terminal entries and any new sale
+generation the admin opens afterwards.
 
 ## Operational response
 
@@ -38,7 +68,20 @@ fence until it resolves. If the coordinator returns `409
 TRANSITION_NOT_DRAINED`, retry the same transition ID later: the Durable
 Object alarm keeps pumping accepted entries between attempts. Do not edit
 PostgreSQL rows by hand or claim the drain succeeded from a caller-supplied
-count.
+count. The admin sale panel exposes the unfenced transition ID in queue
+metrics; use its "Retry transition drain" action (same transition ID) after a
+`409 TRANSITION_NOT_DRAINED`, rather than starting a new transition.
+
+### Admin sale lifecycle
+
+Admins configure a sale only while it is a `DRAFT`
+(`PUT /api/admin/events/:id/sale`), open it with the current generation
+(`.../sale/open` → `WAITING_ROOM_OPEN` before the opening time, otherwise
+`SALE_OPEN`), and close an open sale with `.../sale/close`. Pausing is the
+generation-transition flow above; there is no direct resume, because the
+Durable Object drain intent is irreversible by design — after the fence, the
+successor sale starts as a draft the admin can configure and open. The
+randomized pre-sale policy is rejected until implemented; strict FIFO only.
 
 ### Stuck queue or missing booking result
 

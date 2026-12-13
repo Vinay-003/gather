@@ -18,6 +18,7 @@ test("recovers a confirmed booking through reconciliation when outbox delivery n
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page).toHaveURL(/\/events/);
 
+  await page.getByPlaceholder("Search by event name or venue").fill("Queue Journey Test");
   await page.getByRole("link", { name: "View Queue Journey Test" }).click();
   await expect(page.getByRole("heading", { name: "Queue Journey Test" })).toBeVisible();
   await page.getByLabel("Tickets").fill("2");
