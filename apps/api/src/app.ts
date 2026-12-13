@@ -64,11 +64,9 @@ export function createApp(deps: AppDeps): Express {
       const timer = setTimeout(() => {
         timedOut = true;
         res.setHeader("Connection", "close");
-        res
-          .status(408)
-          .json({
-            error: { code: "REQUEST_TIMEOUT", message: "Request body timed out", requestId: req.requestId },
-          });
+        res.status(408).json({
+          error: { code: "REQUEST_TIMEOUT", message: "Request body timed out", requestId: req.requestId },
+        });
         res.once("finish", () => req.destroy());
       }, deps.internalBodyTimeoutMs ?? 12_000);
       timer.unref();
