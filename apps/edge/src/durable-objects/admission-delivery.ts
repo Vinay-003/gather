@@ -98,6 +98,10 @@ export async function deliverNextAdmission(
     );
     if (!responseBody.success || responseBody.data.admissionId !== prepared.admission.admissionId)
       return { kind: "retry" };
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
     const ack = await options.room.acknowledgeAdmission({
       eventId: prepared.admission.eventId,
       saleGeneration: prepared.admission.saleGeneration,
