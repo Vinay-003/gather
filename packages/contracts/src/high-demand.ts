@@ -153,6 +153,8 @@ export const queueMetricsSchema = z.strictObject({
   outboxBacklog: z.number().int().min(0),
   outboxOldestSeconds: z.number().int().min(0).nullable(),
   workerHealthy: z.boolean(),
+  /** Unfenced generation-transition ID for the current sale, when one is draining. */
+  transitionId: z.uuid().nullable(),
 });
 
 export const saleTransitionRequestSchema = z.strictObject({

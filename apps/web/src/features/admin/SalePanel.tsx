@@ -93,9 +93,26 @@ export function SalePanel({ eventId }: { eventId: string }) {
     onSuccess: invalidate,
   });
   const pauseMutation = useMutation({
-    mutationFn: (saleGeneration: string) =>
-      api.beginSaleTransition(eventId, { saleGeneration, transitionId: crypto.randomUUID() }),
-    onSuccess: invalidate,
+    mutationFn: (input: { sale: SaleConfig; transitionId?: string | undefined }) =>
+      api.beginSaleTransition(eventId, {
+        saleGeneration: input.sale.saleGeneration,
+        transitionId: input.transitionId ?? crypto.randomUUID(),
+        // The successor draft keeps this sale's configuration under a new
+        // generation; the coordinator creates it only after the drain fence.
+        nextSale: {
+          saleGeneration: crypto.randomUUID(),
+          bookingMode: input.sale.bookingMode,
+          queuePolicy: input.sale.queuePolicy,
+          waitingRoomOpensAt: input.sale.waitingRoomOpensAt,
+          saleOpensAt: input.sale.saleOpensAt,
+          saleClosesAt: input.sale.saleClosesAt,
+          maxTicketsPerUser: input.sale.maxTicketsPerUser,
+          admissionBatchSize: input.sale.admissionBatchSize,
+        },
+      }),
+    // A 409 TRANSITION_NOT_DRAINED still changes server state (the sale is
+    // now PAUSED and draining), so always refetch.
+    onSettled: invalidate,
   });
 
   if (saleQuery.isLoading) return <p className="text-muted">Loading sale configuration…</p>;
@@ -124,7 +141,7 @@ export function SalePanel({ eventId }: { eventId: string }) {
       onSave={(input) => saveMutation.mutate(input)}
       onOpen={() => sale && openMutation.mutate(sale.saleGeneration)}
       onClose={() => sale && closeMutation.mutate(sale.saleGeneration)}
-      onPause={() => sale && pauseMutation.mutate(sale.saleGeneration)}
+      onPause={(transitionId) => sale && pauseMutation.mutate({ sale, transitionId })}
     />
   );
 }
@@ -138,7 +155,7 @@ interface SaleFormProps {
   onSave: (input: AdminSaleUpsert) => void;
   onOpen: () => void;
   onClose: () => void;
-  onPause: () => void;
+  onPause: (transitionId: string | undefined) => void;
 }
 
 function SaleForm({ sale, metrics, busy, error, onSave, onOpen, onClose, onPause }: SaleFormProps) {
@@ -287,11 +304,21 @@ function SaleForm({ sale, metrics, busy, error, onSave, onOpen, onClose, onPause
               Close sale
             </Button>
             {sale.bookingMode === "QUEUED" ? (
-              <Button type="button" variant="outline" onClick={onPause} disabled={busy}>
-                Pause for generation transition
+              <Button type="button" variant="outline" onClick={() => onPause(undefined)} disabled={busy}>
+                Pause and drain for a new sale generation
               </Button>
             ) : null}
           </>
+        ) : null}
+        {sale?.saleStatus === "PAUSED" && sale.bookingMode === "QUEUED" ? (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => onPause(metrics?.transitionId ?? undefined)}
+            disabled={busy}
+          >
+            Retry transition drain
+          </Button>
         ) : null}
       </div>
       {sale && metrics ? <MetricsGrid metrics={metrics} /> : null}

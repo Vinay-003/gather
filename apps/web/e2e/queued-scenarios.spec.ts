@@ -4,6 +4,8 @@ import { expect, type Page, test } from "@playwright/test";
 // seeded runs (each consumes the last seat):
 //   QUEUED_E2E_SEATS=1  QUEUED_E2E_SPEC=queued-scenarios.spec.ts -g "two browser contexts"
 //   QUEUED_E2E_SEATS=20 QUEUED_E2E_SPEC=queued-scenarios.spec.ts -g "second tab"
+//   QUEUED_E2E_SEATS=20 QUEUED_E2E_SPEC=queued-scenarios.spec.ts -g "admin pauses"
+//   QUEUED_E2E_SEATS=20 QUEUED_E2E_SPEC=queued-scenarios.spec.ts -g "temporary backend outage"
 const stamp = Date.now();
 
 async function register(page: Page, name: string, email: string) {
@@ -44,10 +46,95 @@ test("two browser contexts competing for the last ticket follow FIFO queue prior
     await expect(first.getByText("Booking confirmed")).toBeVisible({ timeout: 120_000 });
     await expect(second.getByText("Request could not be completed")).toBeVisible({ timeout: 120_000 });
     await expect(second.getByText("INSUFFICIENT SEATS")).toBeVisible();
+
+    // Cancellation restores the seat and reopens the sale, but the already
+    // terminally rejected request is not converted into a new booking.
+    await first.getByRole("link", { name: "View your bookings" }).click();
+    await expect(first).toHaveURL(/\/bookings$/);
+    await first.getByRole("button", { name: "Cancel booking" }).click();
+    await first.getByRole("button", { name: "Yes, cancel booking" }).click();
+    await expect(first.getByText("Cancelled")).toBeVisible({ timeout: 15_000 });
+    await expect(second.getByText("Request could not be completed")).toBeVisible();
+    // Client-side navigation keeps the in-memory session (a full goto would sign out).
+    await second.getByRole("link", { name: "← Event details" }).click();
+    await expect
+      .poll(async () => await second.locator("body").innerText(), { timeout: 30_000 })
+      .toContain("1 of 1 seats available");
   } finally {
     await firstContext.close();
     await secondContext.close();
   }
+});
+
+// Requires QUEUED_E2E_SEATS=20 -g "admin pauses"
+test("admin pauses a sale from the browser and accepted entries still drain", async ({ browser }) => {
+  test.setTimeout(180_000);
+  const userContext = await browser.newContext();
+  const adminContext = await browser.newContext();
+  try {
+    const user = await userContext.newPage();
+    await register(user, "Pause Drain User", `pause-drain-${stamp}@gather.test`);
+    await joinOneTicket(user);
+    await expect(user.getByText("Position 1")).toBeVisible();
+
+    const admin = await adminContext.newPage();
+    await admin.goto("/login");
+    await admin.getByLabel("Email", { exact: true }).fill("e2e-admin@gather.test");
+    await admin.getByLabel("Password", { exact: true }).fill("e2e-admin-password-42");
+    await admin.getByRole("button", { name: "Sign in", exact: true }).click();
+    // Client-side navigation only: a full goto would drop the in-memory token.
+    await admin.getByRole("link", { name: "Admin" }).click();
+    await admin.locator('a[href="/admin/events/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/edit"]').first().click();
+    await expect(admin.getByText("Current sale is SALE OPEN")).toBeVisible({ timeout: 15_000 });
+    await expect(admin.getByText("Queue metrics")).toBeVisible({ timeout: 15_000 });
+    await admin.getByRole("button", { name: "Pause and drain for a new sale generation" }).click();
+    await expect
+      .poll(async () => await admin.locator("body").innerText(), { timeout: 60_000 })
+      .toMatch(/Current sale is (PAUSED|DRAFT)/);
+
+    // The entry accepted before the pause drains to a confirmed booking.
+    await expect(user.getByText("Booking confirmed")).toBeVisible({ timeout: 120_000 });
+
+    // Retrying the same transition finalizes the successor draft sale.
+    const retry = admin.getByRole("button", { name: "Retry transition drain" });
+    if (await retry.isVisible().catch(() => false)) {
+      await retry.click();
+      await expect
+        .poll(async () => await admin.locator("body").innerText(), { timeout: 60_000 })
+        .toContain("Current sale is DRAFT");
+    } else {
+      await expect(admin.getByText("Current sale is DRAFT")).toBeVisible({ timeout: 30_000 });
+    }
+  } finally {
+    await userContext.close();
+    await adminContext.close();
+  }
+});
+
+// Requires QUEUED_E2E_SEATS=20 -g "temporary backend outage"
+test("a temporary backend outage is shown as interrupted, not as a rejection, and recovers", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await register(page, "Outage User", `outage-${stamp}@gather.test`);
+  await joinOneTicket(page);
+  await expect(page.getByText("Position 1")).toBeVisible();
+
+  await page.route("**/waiting-room/me", async (route) => {
+    if (route.request().method() === "GET") await route.abort();
+    else await route.continue();
+  });
+  await expect(page.getByText("Connection interrupted. Your place is saved; we will retry.")).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(page.getByText("Request could not be completed")).toHaveCount(0);
+
+  await page.unroute("**/waiting-room/me");
+  await page
+    .getByRole("button", { name: "Try again" })
+    .click()
+    .catch(() => undefined);
+  await expect(page.getByText("Booking confirmed")).toBeVisible({ timeout: 120_000 });
 });
 
 test("a second tab for the same user recovers the same queue entry", async ({ browser }) => {

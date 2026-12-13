@@ -172,7 +172,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ saleGeneration }),
     }),
-  beginSaleTransition: (id: string, input: { saleGeneration: string; transitionId: string }) =>
+  beginSaleTransition: (
+    id: string,
+    input: {
+      saleGeneration: string;
+      transitionId: string;
+      nextSale: {
+        saleGeneration: string;
+        bookingMode: "DIRECT" | "QUEUED";
+        queuePolicy: "FIFO" | "RANDOMIZED_PREQUEUE_FIFO";
+        waitingRoomOpensAt: string | null;
+        saleOpensAt: string | null;
+        saleClosesAt: string | null;
+        maxTicketsPerUser: number;
+        admissionBatchSize: number;
+      };
+    },
+  ) =>
     request<{ eventId: string; saleGeneration: string; transitionId: string }>(
       `/api/admin/events/${id}/sale-transition`,
       { method: "POST", body: JSON.stringify(input) },

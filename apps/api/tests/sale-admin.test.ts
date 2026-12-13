@@ -230,6 +230,7 @@ it("reports per-sale queue metrics derived from PostgreSQL execution state", asy
     retries: 0,
     expiredLeases: 0,
     outboxBacklog: 1,
+    transitionId: null,
   });
   expect(metrics.body.oldestUnresolvedSeconds).toBeNull();
   expect(metrics.body.completionsLastMinute).toBe(1);

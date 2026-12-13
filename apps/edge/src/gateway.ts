@@ -760,7 +760,21 @@ export function createGateway({
           forward,
           timeoutMs,
         });
-        return Response.json(transition.body, { status: transition.status, headers });
+        const transitionBody =
+          transition.status >= 400 &&
+          transition.body !== null &&
+          typeof transition.body === "object" &&
+          typeof (transition.body as { error?: unknown }).error === "string"
+            ? {
+                error: {
+                  code: (transition.body as { error: string }).error,
+                  message:
+                    "The sale transition could not be completed yet. Retry the same transition once draining finishes.",
+                  requestId,
+                },
+              }
+            : transition.body;
+        return Response.json(transitionBody, { status: transition.status, headers });
       }
 
       const destination = parseConfiguredOrigin(settings.BACKEND_ORIGIN, local);

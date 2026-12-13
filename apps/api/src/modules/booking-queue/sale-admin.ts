@@ -222,8 +222,13 @@ export async function getQueueMetrics(pool: Pool, eventId: string) {
       completionsLastMinute: 0,
       outboxBacklog: 0,
       outboxOldestSeconds: null,
+      transitionId: null,
     });
   const generation = sale.sale_generation;
+  const transition = await pool.query<{ transition_id: string }>(
+    "SELECT transition_id FROM sale_transitions WHERE event_id=$1 AND sale_generation=$2 AND fenced_at IS NULL",
+    [eventId, generation],
+  );
   const [requests, outbox] = await Promise.all([
     pool.query<{
       pending: number;
@@ -286,5 +291,6 @@ export async function getQueueMetrics(pool: Pool, eventId: string) {
     completionsLastMinute: r.completions_last_minute,
     outboxBacklog: outbox.rows[0]!.backlog,
     outboxOldestSeconds: outbox.rows[0]!.oldest_seconds,
+    transitionId: transition.rows[0]?.transition_id ?? null,
   });
 }
