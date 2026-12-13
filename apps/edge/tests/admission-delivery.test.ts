@@ -53,6 +53,7 @@ it("retries the same durable head after an uncertain delivery and advances only 
     const admission = JSON.parse(new TextDecoder().decode(body));
     seen.push({ admissionId: admission.admissionId, nonce: fields.nonce });
     if (seen.length === 1) throw new Error("response lost");
+    if (seen.length === 2) return Response.json({ admissionId: crypto.randomUUID(), bookingRequestId });
     return Response.json({ admissionId: admission.admissionId, bookingRequestId });
   };
   const options = {
@@ -63,9 +64,14 @@ it("retries the same durable head after an uncertain delivery and advances only 
     key,
     forward,
   };
+  expect(
+    await deliverNextAdmission({ ...options, timeoutMs: 10, forward: () => new Promise(() => {}) }),
+  ).toEqual({ kind: "retry" });
+  expect(await deliverNextAdmission(options)).toEqual({ kind: "retry" });
   expect(await deliverNextAdmission(options)).toEqual({ kind: "retry" });
   expect(await deliverNextAdmission(options)).toEqual({ kind: "delivered", bookingRequestId });
   expect(seen[0]!.admissionId).toBe(seen[1]!.admissionId);
+  expect(seen[1]!.admissionId).toBe(seen[2]!.admissionId);
   expect(seen[0]!.nonce).not.toBe(seen[1]!.nonce);
   expect(await room.prepareAdmission(sale, options.readiness)).toMatchObject({
     kind: "prepared",
