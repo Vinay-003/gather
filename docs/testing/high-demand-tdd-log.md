@@ -67,3 +67,13 @@ At this point the worker and Durable Object did not exist. Schema checks alone d
 | --- | --- | --- | --- |
 | Persist ordered admissions | `c7ec65f` | `8b2de54` | PostgreSQL tests exercise contiguous order, exact replay and conflicts. Concurrent admission ordering is tested in `a4ff8c1`. Execution worker and delivery are pending. |
 | Claim FIFO execution leases and fence stale owners | `5a9253c` | `d23bd60` | PostgreSQL tests exercise competing connections, delayed heads, expiry and another event. Booking effects and multi-process recovery remain to be tested. |
+| Run worker cycles with bounded concurrency and backoff | `2d4d7fd` | `e45be9d` | Unit tests cover disabled mode, non-overlap and graceful shutdown. The controller is not wired to the server. |
+
+## Phase 8 booking execution foundation (in progress)
+
+| Behavior | RED | GREEN | Evidence |
+| --- | --- | --- | --- |
+| Commit booking or rejection and outbox atomically | `0aa1b4a` | `44ab612` | PostgreSQL tests cover success, insufficient seats and rollback after injected outbox failure. |
+| Enforce opening time and avoid direct idempotency-key collisions | `76c0000` | `e1a8cfa` | PostgreSQL tests cover a future opening and a client key matching the queue request ID. |
+
+The signed informational sale snapshot was added in `8297303` / `f17c580`. It does not establish worker capacity or fence future sale changes. Automatic admission remains disabled.
