@@ -28,6 +28,7 @@ describe("OpenAPI contract", () => {
         "/api/events/{id}/add-seats",
         "/api/bookings/me",
         "/api/bookings/{id}/cancel",
+        "/api/admin/operations/health",
       ]) {
         expect(paths, `missing ${p}`).toContain(p);
       }
