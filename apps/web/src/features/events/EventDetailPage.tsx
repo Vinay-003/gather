@@ -43,10 +43,20 @@ export function EventDetailPage() {
     enabled: queueEnabled && Boolean(id),
     retry: false,
   });
+  const {
+    data: event,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ["event", id],
+    queryFn: () => api.getEvent(id ?? ""),
+    enabled: Boolean(id),
+  });
   const siteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined;
   const widget = useRef<string | null>(null);
   useEffect(() => {
-    if (sale.data?.bookingMode !== "QUEUED" || !siteKey) return;
+    if (sale.data?.bookingMode !== "QUEUED" || !siteKey || !event || isLoading || error) return;
     let cancelled = false;
     const render = () => {
       if (!cancelled && challengeRef.current && window.turnstile && !widget.current)
@@ -75,17 +85,7 @@ export function EventDetailPage() {
       widget.current = null;
       setChallenge("");
     };
-  }, [sale.data?.bookingMode, siteKey]);
-  const {
-    data: event,
-    isLoading,
-    error,
-    refetch,
-  } = useQuery({
-    queryKey: ["event", id],
-    queryFn: () => api.getEvent(id ?? ""),
-    enabled: Boolean(id),
-  });
+  }, [sale.data?.bookingMode, siteKey, Boolean(event), isLoading, Boolean(error)]);
 
   if (isLoading) {
     return (
