@@ -17,17 +17,21 @@ export async function beginSaleTransition(
   const transitionId = transition.data.toLowerCase();
   return withTransaction(pool, async (client) => {
     await client.query("SELECT id FROM events WHERE id=$1 FOR UPDATE", [eventId]);
-    const sale = await client.query(
-      "SELECT event_id FROM event_sales WHERE event_id=$1 AND sale_generation=$2 AND is_current FOR UPDATE",
+    const sale = await client.query<{ is_current: boolean }>(
+      "SELECT is_current FROM event_sales WHERE event_id=$1 AND sale_generation=$2 FOR UPDATE",
       [eventId, saleGeneration],
     );
     if (!sale.rowCount) throw AppError.conflict("SALE_GENERATION_MISMATCH", "Sale generation is not current");
-    const previous = await client.query<{ transition_id: string }>(
-      "SELECT transition_id FROM sale_transitions WHERE event_id=$1 AND sale_generation=$2",
+    const previous = await client.query<{ transition_id: string; successor_generation: string | null }>(
+      "SELECT transition_id,successor_generation FROM sale_transitions WHERE event_id=$1 AND sale_generation=$2",
       [eventId, saleGeneration],
     );
     if (previous.rows[0] && previous.rows[0].transition_id !== transitionId)
       throw AppError.conflict("TRANSITION_CONFLICT", "Another transition is in progress");
+    if (!sale.rows[0]!.is_current) {
+      if (previous.rows[0]?.successor_generation) return { eventId, saleGeneration, transitionId };
+      throw AppError.conflict("SALE_GENERATION_MISMATCH", "Sale generation is not current");
+    }
     if (!previous.rowCount)
       await client.query(
         "INSERT INTO sale_transitions(event_id,sale_generation,transition_id) VALUES ($1,$2,$3)",
@@ -70,12 +74,13 @@ export async function recordSaleTransitionFenceInTransaction(
     );
     if (
       !sale.rowCount ||
-      sale.rows[0]!.sale_status !== "PAUSED" ||
       !transitionRow.rowCount ||
       transitionRow.rows[0]!.transition_id !== transition.data.toLowerCase()
     )
       throw AppError.conflict("TRANSITION_CONFLICT", "Transition identity is not current");
     if (transitionRow.rows[0]!.fenced_at) return { fenced: true };
+    if (sale.rows[0]!.sale_status !== "PAUSED")
+      throw AppError.conflict("TRANSITION_CONFLICT", "Transition sale is not paused");
     const pending = await client.query(
       `SELECT EXISTS(SELECT 1 FROM booking_requests WHERE event_id=$1 AND sale_generation=$2
          AND status IN ('PENDING','PROCESSING','RETRY_PENDING')) AS requests,
