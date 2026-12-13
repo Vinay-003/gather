@@ -1,4 +1,10 @@
 import type { Pool } from "../../infrastructure/db/pool.js";
+import { randomUUID } from "node:crypto";
+import {
+  queueResultNotificationSchema,
+  signInternalRequest,
+  type InternalSigningKey,
+} from "@gather/contracts";
 
 export interface OutboxClaim {
   id: string;
@@ -54,4 +60,105 @@ export async function retryOutbox(pool: Pool, claim: OutboxClaim, delaySeconds: 
     [claim.id, claim.owner, claim.attempt, delaySeconds],
   );
   return result.rowCount === 1;
+}
+
+/** A successful response is only a transport acknowledgment, never a booking operation. */
+export async function deliverOutbox(
+  pool: Pool,
+  claim: OutboxClaim,
+  options: {
+    origin: string;
+    key: InternalSigningKey;
+    send: (request: Request) => Promise<Response>;
+    timeoutMs?: number;
+  },
+): Promise<"delivered" | "retry" | "lost_lease"> {
+  const origin = new URL(options.origin);
+  if (
+    origin.protocol !== "https:" ||
+    origin.username ||
+    origin.password ||
+    origin.pathname !== "/" ||
+    origin.search ||
+    origin.hash
+  )
+    throw new Error("Invalid outbox origin");
+  const timeout = options.timeoutMs ?? 10_000;
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 30_000) throw new Error("Invalid timeout");
+  const payload = queueResultNotificationSchema.safeParse(claim.payload);
+  if (!payload.success || payload.data.id !== claim.id) {
+    return (await retryOutbox(pool, claim, 30)) ? "retry" : "lost_lease";
+  }
+  const path = "/internal/queue/results";
+  const body = new TextEncoder().encode(JSON.stringify(payload.data));
+  const fields = await signInternalRequest(
+    { sender: "api", recipient: "edge", method: "POST", path, body },
+    options.key,
+    { timestamp: Math.floor(Date.now() / 1000), nonce: randomUUID() },
+  );
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("timeout"));
+    }, timeout);
+  });
+  let acknowledged = false;
+  try {
+    const response = await Promise.race([
+      options.send(
+        new Request(new URL(path, origin), {
+          method: "POST",
+          body,
+          redirect: "manual",
+          signal: controller.signal,
+          headers: {
+            "content-type": "application/json",
+            "x-gather-key-id": fields.keyId,
+            "x-gather-timestamp": fields.timestamp,
+            "x-gather-nonce": fields.nonce,
+            "x-gather-signature": fields.signature,
+          },
+        }),
+      ),
+      deadline,
+    ]);
+    if (response.ok && response.body && Number(response.headers.get("content-length")) <= 4096) {
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      while (true) {
+        const part = await Promise.race([reader.read(), deadline]);
+        if (part.done) break;
+        size += part.value.byteLength;
+        if (size > 4096) {
+          void reader.cancel().catch(() => {});
+          throw new Error("oversized acknowledgment");
+        }
+        chunks.push(part.value);
+      }
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.length;
+      }
+      const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      acknowledged =
+        typeof data === "object" &&
+        data !== null &&
+        Object.keys(data).length === 1 &&
+        "id" in data &&
+        data.id === claim.id;
+    }
+  } catch {
+    /* uncertain sends are retried with the same outbox ID */
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  if (acknowledged) return (await markOutboxDelivered(pool, claim)) ? "delivered" : "lost_lease";
+  return (await retryOutbox(pool, claim, Math.min(3600, 2 ** Math.min(claim.attempt, 11))))
+    ? "retry"
+    : "lost_lease";
 }
