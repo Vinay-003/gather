@@ -23,7 +23,11 @@ if (!["sale", "mixed"].includes(workload) || !Number.isInteger(total) || total <
 
 export const options = {
   scenarios: { users: { executor: "shared-iterations", vus: Math.min(vus, total), iterations: total, maxDuration: __ENV.MAX_DURATION || "10m" } },
-  thresholds: { http_req_duration: ["p(95)<2000", "p(99)<5000"], checks: ["rate>0.99"] },
+  thresholds: {
+    http_req_duration: ["p(95)<2000", "p(99)<5000"],
+    checks: ["rate>0.99"],
+    sale_unresolved: ["count==0"],
+  },
 };
 const confirmed = new Counter("sale_confirmed");
 const rejected = new Counter("sale_rejected");
