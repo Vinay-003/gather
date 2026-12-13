@@ -32,6 +32,49 @@ function setup(eventId = crypto.randomUUID(), saleGeneration = crypto.randomUUID
 }
 
 describe("SQLite waiting room", () => {
+  it("durably applies and deduplicates matching results, rejecting conflicting outcomes and replayed nonces", async () => {
+    const { stub, input, sale, getStub } = setup();
+    const user = input();
+    const joined = await stub.join(user, sale);
+    if (joined.kind !== "entry") throw new Error("missing entry");
+    const prepared = await stub.prepareAdmission(sale, { backendHealthy: true, inventoryAvailable: true });
+    if (prepared.kind !== "prepared") throw new Error("missing admission");
+    const bookingRequestId = crypto.randomUUID();
+    const notification = {
+      id: crypto.randomUUID(),
+      type: "BOOKING_CONFIRMED" as const,
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      entryId: joined.entry.entryId,
+      admissionId: prepared.admission.admissionId,
+      bookingRequestId,
+      bookingId: crypto.randomUUID(),
+    };
+    const nonce = crypto.randomUUID();
+    expect(await stub.receiveResult(notification, nonce, Math.floor(Date.now() / 1000))).toEqual({
+      kind: "applied",
+    });
+    expect(await stub.receiveResult(notification, nonce, Math.floor(Date.now() / 1000))).toEqual({
+      kind: "replay",
+    });
+    await evictDurableObject(stub);
+    const restarted = getStub();
+    expect(
+      await restarted.receiveResult(notification, crypto.randomUUID(), Math.floor(Date.now() / 1000)),
+    ).toEqual({ kind: "duplicate" });
+    expect(await restarted.getEntry(user)).toMatchObject({
+      status: "CONFIRMED",
+      bookingId: notification.bookingId,
+      bookingRequestId,
+    });
+    expect(
+      await restarted.receiveResult(
+        { ...notification, id: crypto.randomUUID(), bookingId: crypto.randomUUID() },
+        crypto.randomUUID(),
+        Math.floor(Date.now() / 1000),
+      ),
+    ).toEqual({ kind: "conflict" });
+  });
   it("recovers a prepared head after closure and degraded readiness without preparing another", async () => {
     const { stub, getStub, sale, input } = setup();
     await stub.join(input(), sale);
