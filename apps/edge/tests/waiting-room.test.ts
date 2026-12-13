@@ -1,6 +1,12 @@
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { admissionRequestSchema, type SaleConfig, waitingRoomStatusSchema } from "@gather/contracts";
+import {
+  admissionRequestSchema,
+  signInternalRequest,
+  type SaleConfig,
+  waitingRoomStatusSchema,
+} from "@gather/contracts";
+import { createGateway } from "../src/gateway.js";
 import { describe, expect, it } from "vitest";
 import { type WaitingRoom, waitingRoomName } from "../src/durable-objects/waiting-room.js";
 
@@ -32,6 +38,75 @@ function setup(eventId = crypto.randomUUID(), saleGeneration = crypto.randomUUID
 }
 
 describe("SQLite waiting room", () => {
+  it("validates signed results through the gateway and persists replay protection in the real object", async () => {
+    const { stub, input, sale } = setup();
+    const user = input();
+    const joined = await stub.join(user, sale);
+    const prepared = await stub.prepareAdmission(sale, { backendHealthy: true, inventoryAvailable: true });
+    if (joined.kind !== "entry" || prepared.kind !== "prepared") throw new Error("missing fixture");
+    const result = {
+      id: crypto.randomUUID(),
+      type: "BOOKING_REJECTED",
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      entryId: joined.entry.entryId,
+      admissionId: prepared.admission.admissionId,
+      bookingRequestId: crypto.randomUUID(),
+      failureCode: "INSUFFICIENT_SEATS",
+    };
+    const body = new TextEncoder().encode(JSON.stringify(result));
+    const key = { id: "api", secret: new Uint8Array(32).fill(9) };
+    const sign = async (sender: "api" | "edge", nonce: string) =>
+      signInternalRequest(
+        {
+          sender,
+          recipient: sender === "api" ? "edge" : "api",
+          method: "POST",
+          path: "/internal/queue/results",
+          body,
+        },
+        key,
+        { timestamp: Math.floor(Date.now() / 1000), nonce },
+      );
+    const handle = createGateway({
+      forward: async () => new Response(null, { status: 500 }),
+      verify: async () => null,
+    });
+    const settings = {
+      BACKEND_ORIGIN: "https://backend.example",
+      FRONTEND_ORIGIN: "https://frontend.example",
+      JWT_SECRET: "not-used",
+      JWT_ISSUER: "gather",
+      JWT_AUDIENCE: "gather-web",
+      HIGH_DEMAND_BOOKING_ENABLED: "true",
+      INTERNAL_RESULT_KEYS: `api:${"09".repeat(32)}`,
+      WAITING_ROOM: bindings.WAITING_ROOM,
+    };
+    const send = async (fields: Awaited<ReturnType<typeof sign>>) =>
+      handle(
+        new Request("https://worker.example/internal/queue/results", {
+          method: "POST",
+          body,
+          headers: {
+            "content-type": "application/json",
+            "x-gather-key-id": fields.keyId,
+            "x-gather-timestamp": fields.timestamp,
+            "x-gather-nonce": fields.nonce,
+            "x-gather-signature": fields.signature,
+          },
+        }),
+        settings as never,
+      );
+    expect((await send(await sign("edge", crypto.randomUUID()))).status).toBe(401);
+    const fields = await sign("api", crypto.randomUUID());
+    expect((await send(fields)).status).toBe(200);
+    expect((await send(fields)).status).toBe(401);
+    expect((await send(await sign("api", crypto.randomUUID()))).status).toBe(200);
+    expect(await stub.getEntry(user)).toMatchObject({
+      status: "REJECTED",
+      failureCode: "INSUFFICIENT_SEATS",
+    });
+  });
   it("durably applies and deduplicates matching results, rejecting conflicting outcomes and replayed nonces", async () => {
     const { stub, input, sale, getStub } = setup();
     const user = input();
@@ -51,6 +126,17 @@ describe("SQLite waiting room", () => {
       bookingId: crypto.randomUUID(),
     };
     const nonce = crypto.randomUUID();
+    expect(
+      await stub.receiveResult(
+        { ...notification, admissionId: crypto.randomUUID() },
+        crypto.randomUUID(),
+        Math.floor(Date.now() / 1000),
+      ),
+    ).toEqual({ kind: "conflict" });
+    expect(
+      await stub.receiveResult(notification, crypto.randomUUID(), Math.floor(Date.now() / 1000) - 61),
+    ).toEqual({ kind: "conflict" });
+    expect(await getStub().getEntry(user)).toMatchObject({ status: "ADMITTING" });
     expect(await stub.receiveResult(notification, nonce, Math.floor(Date.now() / 1000))).toEqual({
       kind: "applied",
     });
@@ -67,6 +153,22 @@ describe("SQLite waiting room", () => {
       bookingId: notification.bookingId,
       bookingRequestId,
     });
+    expect(
+      await restarted.acknowledgeAdmission({
+        eventId: sale.eventId,
+        saleGeneration: sale.saleGeneration,
+        admissionId: notification.admissionId,
+        bookingRequestId,
+      }),
+    ).toEqual({ kind: "acknowledged" });
+    expect(
+      await restarted.acknowledgeAdmission({
+        eventId: sale.eventId,
+        saleGeneration: sale.saleGeneration,
+        admissionId: notification.admissionId,
+        bookingRequestId: crypto.randomUUID(),
+      }),
+    ).toEqual({ kind: "conflict" });
     expect(
       await restarted.receiveResult(
         { ...notification, id: crypto.randomUUID(), bookingId: crypto.randomUUID() },
