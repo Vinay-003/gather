@@ -34,5 +34,13 @@ On 13 December, the API suite passed 121 tests (including fresh and populated
 migration paths), the edge Worker suite passed 38 tests, the web component suite
 passed 10 tests, and 12 headed Chromium regression journeys passed. Workspace
 typecheck, lint and formatting passed. These browser journeys still exercise the
-existing direct booking flow; a full queued journey through UI, admission,
-execution and result notification has not yet been demonstrated.
+existing direct booking flow. A separate headed Chromium test now covers the
+queued customer UI through local Express, Wrangler and a real Durable Object:
+registration, event selection, join (202), status (200), WAITING position 1,
+mobile overflow and axe accessibility checks passed. It does not yet execute a
+booking or receive a result notification through an alarm-driven admission.
+
+Fail-closed alarm groundwork is committed: a new join can arm a future advisory
+wakeup before its SQLite entry is acknowledged. The handler intentionally does
+not dispatch work. The generation drain coordinator and trusted readiness fence
+are still required before enabling automatic admission.
