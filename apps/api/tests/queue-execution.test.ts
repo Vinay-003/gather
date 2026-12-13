@@ -73,9 +73,9 @@ it("executes accepted requests while a sale transition is paused and unfenced", 
   const claim = await claimNextForSale(pool, eventId, saleGeneration, "transition-worker", 30);
   if (!claim) throw new Error("missing claim");
   expect(await executeClaim(pool, claim)).toMatchObject({ status: "CONFIRMED" });
-  expect(
-    (await pool.query("SELECT status FROM booking_requests WHERE id=$1", [requestId])).rows[0],
-  ).toEqual({ status: "CONFIRMED" });
+  expect((await pool.query("SELECT status FROM booking_requests WHERE id=$1", [requestId])).rows[0]).toEqual({
+    status: "CONFIRMED",
+  });
 });
 
 it("checks authoritative inventory for sold-out sales", async () => {
