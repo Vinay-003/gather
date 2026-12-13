@@ -65,3 +65,50 @@ it("publishes ordered inventory changes atomically when seats are added or a boo
       .sale_status,
   ).toBe("SALE_OPEN");
 });
+
+it("rolls back seat changes if their queued inventory signal cannot be written", async () => {
+  const registration = await request(app).post("/api/auth/register").send({
+    displayName: "Admin",
+    email: "rollback-admin@example.test",
+    password: "secure-password-123",
+  });
+  const auth = { Authorization: `Bearer ${registration.body.accessToken}` };
+  await pool.query("UPDATE users SET role='ADMIN' WHERE email='rollback-admin@example.test'");
+  const event = await request(app)
+    .post("/api/events")
+    .set(auth)
+    .send({
+      code: "SIGNALFAIL",
+      name: "Signal test",
+      venue: "Hall",
+      category: "CONCERT",
+      startsAt: new Date(Date.now() + 86400000).toISOString(),
+      ticketPrice: "10.00",
+      availableSeats: 2,
+    });
+  await pool.query(
+    `INSERT INTO event_sales(event_id,booking_mode,sale_status,sale_opens_at,sale_closes_at)
+    VALUES($1,'QUEUED','SALE_OPEN',now()-interval '1 hour',now()+interval '1 hour')`,
+    [event.body.id],
+  );
+  await pool.query(`CREATE FUNCTION fail_inventory_signal() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    IF NEW.event_type='INVENTORY_CHANGED' THEN RAISE EXCEPTION 'test failure'; END IF; RETURN NEW; END $$`);
+  await pool.query(
+    "CREATE TRIGGER fail_inventory_signal BEFORE INSERT ON booking_outbox FOR EACH ROW EXECUTE FUNCTION fail_inventory_signal()",
+  );
+  try {
+    expect(
+      (await request(app).post(`/api/events/${event.body.id}/add-seats`).set(auth).send({ seats: 2 })).status,
+    ).toBe(500);
+    expect(
+      (await pool.query("SELECT capacity,available_seats FROM events WHERE id=$1", [event.body.id])).rows[0],
+    ).toEqual({ capacity: 2, available_seats: 2 });
+    expect(
+      (await pool.query("SELECT inventory_version FROM event_sales WHERE event_id=$1", [event.body.id]))
+        .rows[0].inventory_version,
+    ).toBe("0");
+  } finally {
+    await pool.query("DROP TRIGGER fail_inventory_signal ON booking_outbox");
+    await pool.query("DROP FUNCTION fail_inventory_signal()");
+  }
+});

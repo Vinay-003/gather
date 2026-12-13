@@ -183,6 +183,9 @@ export class WaitingRoom extends DurableObject {
           id TEXT PRIMARY KEY, entry_id TEXT NOT NULL UNIQUE REFERENCES waiting_entries(id), payload TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS result_nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS sale_notifications (
+          id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, payload TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS transition_fence (
           id INTEGER PRIMARY KEY CHECK (id = 1), transition_id TEXT NOT NULL
         );
@@ -356,6 +359,36 @@ export class WaitingRoom extends DurableObject {
     )
       return { kind: "conflict" };
     const result = parsed.data;
+    if (result.type === "INVENTORY_CHANGED") {
+      await armAdmissionWakeup(this.ctx.storage, this.#admissionAlarmEnabled, Date.now() + 5_000);
+      const outcome = this.ctx.storage.transactionSync(() => {
+        const sql = this.ctx.storage.sql;
+        sql.exec(
+          "DELETE FROM result_nonces WHERE nonce IN (SELECT nonce FROM result_nonces WHERE expires_at < ? LIMIT 100)",
+          Date.now(),
+        );
+        if (sql.exec("SELECT nonce FROM result_nonces WHERE nonce=?", nonce).toArray().length)
+          return { kind: "replay" as const };
+        sql.exec("INSERT INTO result_nonces(nonce,expires_at) VALUES(?,?)", nonce, (timestamp + 121) * 1000);
+        const previous = sql
+          .exec<{ version: number; payload: string }>(
+            "SELECT version,payload FROM sale_notifications WHERE id=1",
+          )
+          .toArray()[0];
+        const payload = JSON.stringify(result);
+        if (previous && result.version < previous.version) return { kind: "duplicate" as const };
+        if (previous && result.version === previous.version)
+          return { kind: previous.payload === payload ? ("duplicate" as const) : ("conflict" as const) };
+        sql.exec(
+          "INSERT INTO sale_notifications(id,version,payload) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,payload=excluded.payload",
+          result.version,
+          payload,
+        );
+        return { kind: "applied" as const };
+      });
+      await this.ctx.storage.sync();
+      return outcome;
+    }
     if (result.type !== "BOOKING_CONFIRMED" && result.type !== "BOOKING_REJECTED")
       return { kind: "conflict" };
     const payload = JSON.stringify(result);

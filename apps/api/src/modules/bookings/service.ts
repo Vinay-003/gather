@@ -4,6 +4,7 @@ import { BookingsRepository, toBookingDto, type BookingDto, type BookingRecord }
 import { withTransaction } from "../../infrastructure/db/pool.js";
 import { AppError, isLockTimeout, isUniqueViolation } from "../../shared/errors.js";
 import { paiseToRupees } from "../../shared/money.js";
+import { publishInventoryChange } from "../booking-queue/inventory-signals.js";
 
 /** Build the DTO from rows already read inside the transaction (the event
  *  row is locked, so its metadata cannot change under us). */
@@ -155,6 +156,7 @@ export class BookingsService {
           throw AppError.conflict("EVENT_ALREADY_STARTED", "This event has already started");
         }
         await this.eventsRepo.incrementSeats(client, booking.eventId, booking.tickets);
+        await publishInventoryChange(client, booking.eventId);
         this.logger.info({ bookingId, eventId: booking.eventId }, "booking cancelled");
         return dtoFrom(event, { ...booking, status: "CANCELLED" }, cancelledAt);
       });

@@ -1,0 +1,2 @@
+ALTER TABLE event_sales ADD COLUMN inventory_version BIGINT NOT NULL DEFAULT 0
+  CHECK (inventory_version BETWEEN 0 AND 9007199254740991);

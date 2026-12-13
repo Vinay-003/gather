@@ -5,6 +5,7 @@ import { EventsRepository, toEventDto, type EventRecord } from "./repository.js"
 import { withTransaction } from "../../infrastructure/db/pool.js";
 import { AppError, isUniqueViolation } from "../../shared/errors.js";
 import { rupeesToPaise } from "../../shared/money.js";
+import { publishInventoryChange } from "../booking-queue/inventory-signals.js";
 
 export class EventsService {
   constructor(
@@ -157,6 +158,7 @@ export class EventsService {
       this.logger.debug({ eventId: id, seats }, "adding seats");
       const updated = await this.repo.addSeats(client, id, seats);
       if (!updated) throw AppError.validation("Cannot add seats to a past event");
+      await publishInventoryChange(client, id);
       return updated;
     });
   }
