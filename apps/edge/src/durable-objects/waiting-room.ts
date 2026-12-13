@@ -160,12 +160,50 @@ export class WaitingRoom extends DurableObject {
           id TEXT PRIMARY KEY, entry_id TEXT NOT NULL UNIQUE REFERENCES waiting_entries(id), payload TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS result_nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS transition_fence (
+          id INTEGER PRIMARY KEY CHECK (id = 1), transition_id TEXT NOT NULL
+        );
       `);
     });
   }
 
   #matchesObject(identity: WaitingRoomEntryIdentity): boolean {
     return this.ctx.id.name === waitingRoomName(identity.eventId, identity.saleGeneration);
+  }
+
+  /** Trusted internal RPC only; this fence is irreversible for this generation. */
+  async fenceForTransition(input: { eventId: string; saleGeneration: string; transitionId: string }) {
+    const eventId = uuidSchema.safeParse(input?.eventId);
+    const generation = uuidSchema.safeParse(input?.saleGeneration);
+    const transition = uuidSchema.safeParse(input?.transitionId);
+    if (
+      !eventId.success ||
+      !generation.success ||
+      !transition.success ||
+      this.ctx.id.name !== waitingRoomName(eventId.data, generation.data)
+    )
+      return { kind: "conflict" as const };
+    const result = this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const previous = sql
+        .exec<{ transition_id: string }>("SELECT transition_id FROM transition_fence WHERE id=1")
+        .toArray()[0];
+      const transitionId = transition.data.toLowerCase();
+      if (previous && previous.transition_id !== transitionId) return { kind: "conflict" as const };
+      if (!previous) sql.exec("INSERT INTO transition_fence(id,transition_id) VALUES(1,?)", transitionId);
+      const unresolved = sql
+        .exec<{ count: number }>(
+          "SELECT COUNT(*) AS count FROM waiting_entries WHERE status NOT IN ('CONFIRMED','REJECTED')",
+        )
+        .one().count;
+      return { kind: "fenced" as const, unresolved };
+    });
+    if (result.kind === "fenced") await this.ctx.storage.sync();
+    return result;
+  }
+
+  #fenced(): boolean {
+    return this.ctx.storage.sql.exec("SELECT id FROM transition_fence WHERE id=1").toArray().length > 0;
   }
 
   #rowFor(userId: string): EntryRow | undefined {
@@ -337,6 +375,8 @@ export class WaitingRoom extends DurableObject {
       const existing = this.findJoin(intent);
       if (existing.kind !== "missing") return existing;
 
+      if (this.#fenced()) return { kind: "sale_unavailable" };
+
       const now = Date.now();
       if (!saleAcceptsJoins(config.data, now)) return { kind: "sale_unavailable" };
       if (intent.quantity > config.data.maxTicketsPerUser) return { kind: "quantity_limit" };
@@ -402,6 +442,7 @@ export class WaitingRoom extends DurableObject {
         )
         .toArray()[0];
       const canPrepare =
+        !this.#fenced() &&
         readiness?.backendHealthy === true &&
         readiness.inventoryAvailable === true &&
         Number.isInteger(limit) &&
