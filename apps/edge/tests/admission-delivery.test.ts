@@ -78,3 +78,47 @@ it("retries the same durable head after an uncertain delivery and advances only 
     admission: { sequenceNumber: 2 },
   });
 });
+
+it("allows loopback HTTP delivery only in local development", async () => {
+  const now = Date.now();
+  const sale: SaleConfig = {
+    eventId: crypto.randomUUID(),
+    saleGeneration: crypto.randomUUID(),
+    bookingMode: "QUEUED",
+    queuePolicy: "FIFO",
+    saleStatus: "SALE_OPEN",
+    waitingRoomOpensAt: null,
+    saleOpensAt: new Date(now - 1000).toISOString(),
+    saleClosesAt: new Date(now + 60_000).toISOString(),
+    maxTicketsPerUser: 4,
+    admissionBatchSize: 5,
+  };
+  const room = (
+    env as unknown as { WAITING_ROOM: DurableObjectNamespace<WaitingRoom> }
+  ).WAITING_ROOM.getByName(waitingRoomName(sale.eventId, sale.saleGeneration));
+  await room.join(
+    {
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      userId: crypto.randomUUID(),
+      quantity: 1,
+      idempotencyKey: crypto.randomUUID(),
+    },
+    sale,
+  );
+  const key = { id: "local", secret: new Uint8Array(32).fill(7) };
+  const forward = async (req: Request) => {
+    const admission = JSON.parse(new TextDecoder().decode(new Uint8Array(await req.arrayBuffer())));
+    return Response.json({ admissionId: admission.admissionId, bookingRequestId: crypto.randomUUID() });
+  };
+  const base = {
+    room,
+    sale,
+    readiness: { backendHealthy: true, inventoryAvailable: true },
+    origin: "http://127.0.0.1:4000",
+    key,
+    forward,
+  };
+  await expect(deliverNextAdmission(base)).rejects.toThrow("Invalid admission origin");
+  expect(await deliverNextAdmission({ ...base, local: true })).toMatchObject({ kind: "delivered" });
+});

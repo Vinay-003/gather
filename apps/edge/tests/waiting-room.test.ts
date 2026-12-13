@@ -69,6 +69,47 @@ describe("SQLite waiting room", () => {
     });
     expect(await stub.join(input(), sale)).toEqual({ kind: "sale_unavailable" });
   });
+  it("persists a drain intent that blocks new joins but keeps delivering accepted entries while paused", async () => {
+    const { stub, getStub, input, sale } = setup();
+    const first = input();
+    const second = input();
+    await stub.join(first, sale);
+    await stub.join(second, sale);
+    const transitionId = crypto.randomUUID();
+    const identity = { eventId: sale.eventId, saleGeneration: sale.saleGeneration, transitionId };
+    expect(await stub.beginTransitionDrain(identity)).toEqual({ kind: "draining", unresolved: 2 });
+    // New joins stop, but replay of an accepted entry still returns its position.
+    expect(await stub.join(input(), sale)).toEqual({ kind: "sale_unavailable" });
+    expect(await stub.join(first, sale)).toMatchObject({ kind: "entry", created: false });
+    // The intent survives eviction and a different transition cannot take over.
+    await evictDurableObject(stub);
+    expect(await getStub().beginTransitionDrain(identity)).toEqual({ kind: "draining", unresolved: 2 });
+    expect(
+      await getStub().beginTransitionDrain({ ...identity, transitionId: crypto.randomUUID() }),
+    ).toEqual({ kind: "conflict" });
+    expect(await getStub().fenceForTransition(identity)).toEqual({ kind: "draining", unresolved: 2 });
+
+    // Accepted entries keep moving while the sale is PAUSED for the transition,
+    // even when inventory is exhausted (execution rejects them terminally).
+    const paused = { ...sale, saleStatus: "PAUSED" as const };
+    const drainReadiness = { backendHealthy: true, inventoryAvailable: false, transitionDraining: true };
+    const restarted = getStub();
+    const preparedFirst = await restarted.prepareAdmission(paused, drainReadiness);
+    if (preparedFirst.kind !== "prepared") throw new Error(preparedFirst.kind);
+    expect(preparedFirst.admission).toMatchObject({ sequenceNumber: 1, userId: first.userId });
+    expect(
+      await restarted.acknowledgeAdmission({
+        eventId: sale.eventId,
+        saleGeneration: sale.saleGeneration,
+        admissionId: preparedFirst.admission.admissionId,
+        bookingRequestId: crypto.randomUUID(),
+      }),
+    ).toEqual({ kind: "acknowledged" });
+    const preparedSecond = await restarted.prepareAdmission(paused, drainReadiness);
+    if (preparedSecond.kind !== "prepared") throw new Error(preparedSecond.kind);
+    expect(preparedSecond.admission).toMatchObject({ sequenceNumber: 2, userId: second.userId });
+  });
+
   it("validates signed results through the gateway and persists replay protection in the real object", async () => {
     const { stub, input, sale } = setup();
     const user = input();

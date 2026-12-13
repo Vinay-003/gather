@@ -54,18 +54,23 @@ describe("signed sale transition coordinator", () => {
       return Response.json({ ok: true });
     });
     const fenceForTransition = vi.fn(async () => ({ kind: "fenced" as const, unresolved: 0 }));
+    const beginTransitionDrain = vi.fn(async () => ({ kind: "draining" as const, unresolved: 0 }));
     const result = await coordinateSaleTransition({
       input,
       authorization: "Bearer admin-token",
       origin: "https://api.example.test",
       local: false,
       key,
-      room: { fenceForTransition },
+      room: { fenceForTransition, beginTransitionDrain },
       forward,
       timeoutMs: 2_000,
     });
     expect(result).toEqual({ status: 200, body: { ok: true } });
+    expect(beginTransitionDrain).toHaveBeenCalledOnce();
     expect(fenceForTransition).toHaveBeenCalledOnce();
+    expect(beginTransitionDrain.mock.invocationCallOrder[0]!).toBeLessThan(
+      fenceForTransition.mock.invocationCallOrder[0]!,
+    );
     expect(forward).toHaveBeenCalledTimes(3);
   });
 
@@ -77,7 +82,10 @@ describe("signed sale transition coordinator", () => {
       origin: "https://api.example.test",
       local: false,
       key,
-      room: { fenceForTransition: async () => ({ kind: "draining", unresolved: 1 }) },
+      room: {
+        fenceForTransition: async () => ({ kind: "draining", unresolved: 1 }),
+        beginTransitionDrain: async () => ({ kind: "draining", unresolved: 1 }),
+      },
       forward,
       timeoutMs: 2_000,
     });
@@ -85,20 +93,73 @@ describe("signed sale transition coordinator", () => {
     expect(forward).toHaveBeenCalledOnce();
   });
 
+  it("pumps accepted admissions after recording drain intent and before fencing", async () => {
+    const order: string[] = [];
+    const forward = vi.fn(async () => Response.json({ ok: true }));
+    const result = await coordinateSaleTransition({
+      input,
+      authorization: "Bearer admin-token",
+      origin: "https://api.example.test",
+      local: false,
+      key,
+      room: {
+        beginTransitionDrain: async () => {
+          order.push("begin");
+          return { kind: "draining", unresolved: 1 };
+        },
+        fenceForTransition: async () => {
+          order.push("fence");
+          return { kind: "fenced", unresolved: 0 };
+        },
+      },
+      pump: async () => {
+        order.push("pump");
+        return { kind: "empty", delivered: 1 };
+      },
+      forward,
+      timeoutMs: 2_000,
+    });
+    expect(result.status).toBe(200);
+    expect(order).toEqual(["begin", "pump", "fence"]);
+  });
+
+  it("stops on a drain-intent conflict without fencing or posting proof", async () => {
+    const forward = vi.fn(async () => Response.json({ ok: true }));
+    const fenceForTransition = vi.fn(async () => ({ kind: "fenced" as const, unresolved: 0 }));
+    const result = await coordinateSaleTransition({
+      input,
+      authorization: "Bearer admin-token",
+      origin: "https://api.example.test",
+      local: false,
+      key,
+      room: {
+        beginTransitionDrain: async () => ({ kind: "conflict" as const }),
+        fenceForTransition,
+      },
+      forward,
+      timeoutMs: 2_000,
+    });
+    expect(result).toEqual({ status: 409, body: { error: "TRANSITION_CONFLICT" } });
+    expect(fenceForTransition).not.toHaveBeenCalled();
+    expect(forward).toHaveBeenCalledOnce();
+  });
+
   it("does not fence the Durable Object when the admin start request is rejected", async () => {
     const forward = vi.fn(async () => Response.json({ error: "FORBIDDEN" }, { status: 403 }));
     const fenceForTransition = vi.fn(async () => ({ kind: "fenced" as const, unresolved: 0 }));
+    const beginTransitionDrain = vi.fn(async () => ({ kind: "draining" as const, unresolved: 0 }));
     const result = await coordinateSaleTransition({
       input,
       authorization: "Bearer customer-token",
       origin: "https://api.example.test",
       local: false,
       key,
-      room: { fenceForTransition },
+      room: { fenceForTransition, beginTransitionDrain },
       forward,
       timeoutMs: 2_000,
     });
     expect(result.status).toBe(403);
+    expect(beginTransitionDrain).not.toHaveBeenCalled();
     expect(fenceForTransition).not.toHaveBeenCalled();
     expect(forward).toHaveBeenCalledOnce();
   });
