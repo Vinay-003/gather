@@ -57,9 +57,9 @@ function payload(sequenceNumber = 1) {
       .digest("hex"),
   };
 }
-async function signed(body: string, nonce = randomUUID()) {
+async function signed(body: string, nonce = randomUUID(), target = path) {
   const fields = await signInternalRequest(
-    { sender: "edge", recipient: "api", method: "POST", path, body: new TextEncoder().encode(body) },
+    { sender: "edge", recipient: "api", method: "POST", path: target, body: new TextEncoder().encode(body) },
     key,
     { timestamp: Math.floor(Date.now() / 1000), nonce },
   );
@@ -71,6 +71,34 @@ async function signed(body: string, nonce = randomUUID()) {
     "content-type": "application/json",
   };
 }
+it("authenticates a current sale authority snapshot and rejects nonce replay and stale generations", async () => {
+  const target = "/internal/sales/authority";
+  const body = JSON.stringify({ eventId, saleGeneration });
+  const headers = await signed(body, randomUUID(), target);
+  const result = await request(app).post(target).set(headers).send(body);
+  expect(result.status).toBe(200);
+  expect(result.body).toMatchObject({
+    sale: { eventId, saleGeneration, bookingMode: "QUEUED", saleStatus: "SALE_OPEN" },
+    inventoryAvailable: true,
+  });
+  expect((await request(app).post(target).set(headers).send(body)).status).toBe(401);
+  await pool.query("UPDATE events SET available_seats=0 WHERE id=$1", [eventId]);
+  await pool.query("UPDATE event_sales SET sale_status='PAUSED' WHERE event_id=$1", [eventId]);
+  const paused = await request(app)
+    .post(target)
+    .set(await signed(body, randomUUID(), target))
+    .send(body);
+  expect(paused.body).toMatchObject({ sale: { saleStatus: "PAUSED" }, inventoryAvailable: false });
+  const stale = JSON.stringify({ eventId, saleGeneration: randomUUID() });
+  expect(
+    (
+      await request(app)
+        .post(target)
+        .set(await signed(stale, randomUUID(), target))
+        .send(stale)
+    ).status,
+  ).toBe(409);
+});
 it("accepts signed admission once, rejects nonce replay, and allows fresh-nonce idempotent retry", async () => {
   const body = JSON.stringify(payload());
   const headers = await signed(body);
