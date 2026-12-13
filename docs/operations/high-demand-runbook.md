@@ -40,15 +40,16 @@ transaction that drains the last seat or a signed sale-authority snapshot —
 it records `sale_status='SOLD_OUT'`, `sold_out_cutoff_sequence` (the admission
 cursor at that moment), and `sold_out_inventory_version`, and publishes an
 `INVENTORY_CHANGED` outbox event carrying the cutoff, all under the event row
-lock. Admissions beyond the cutoff are refused in PostgreSQL; the Durable
-Object derives `REJECTED / INSUFFICIENT_SEATS` for those non-admitted entries
-without individual inventory transactions. Requests already admitted at or
-below the cutoff still drain through PostgreSQL individually.
+lock. Before the Durable Object marks a bounded batch of non-admitted entries
+`REJECTED / INSUFFICIENT_SEATS`, PostgreSQL authorizes a durable batch grant
+under the event and sale locks while inventory is zero and the cutoff version
+is current. Exact grant retries remain valid after restock. Already-admitted
+requests still drain through PostgreSQL.
 
 A cancellation or seat addition commits under the same event lock, bumps the
 inventory version, and — inside the sale window with no open transition —
-reopens the sale and clears the cutoff. A stale cutoff notification arriving
-after the restock version is ignored by version order. Entries that already
+reopens the sale. A stale cutoff cannot receive a new batch grant after the
+restock, even when its inventory notification is delayed. Entries that already
 received a definitive terminal rejection are not converted into bookings;
 reopening serves the remaining non-terminal entries and any new sale
 generation the admin opens afterwards.

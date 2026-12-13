@@ -11,12 +11,11 @@ merged or deployed; the branch is published as a draft PR for review.
    `sold_out_inventory_version` under the event row lock when execution or a
    signed authority snapshot first observes zero seats, publishing a versioned
    `INVENTORY_CHANGED` outbox event in the same transaction. Admissions beyond
-   the cutoff are refused in PostgreSQL; the Durable Object derives
-   `REJECTED / INSUFFICIENT_SEATS` for non-admitted entries without individual
-   inventory transactions. Cancellation/seat additions bump the inventory
-   version, reopen the sale, and clear the cutoff; stale cutoff notifications
-   arriving after a restock are ignored. Already-admitted requests at or below
-   the cutoff still drain through PostgreSQL.
+   the cutoff are refused in PostgreSQL. The Durable Object obtains a durable
+   bounded rejection grant under PostgreSQL's event and sale locks before
+   making entries terminal. A restock committed before the grant prevents a
+   stale cutoff from authorizing rejection; exact grants can be retried after
+   restock. Already-admitted requests still drain through PostgreSQL.
 2. **Lost-outbox reconciliation (full stack).** With
    `OUTBOX_DISPATCHER_ENABLED=false`, a headed Chromium journey reaches
    CONFIRMED only through Durable Object alarm reconciliation against the
