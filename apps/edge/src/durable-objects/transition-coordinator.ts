@@ -21,7 +21,7 @@ export interface TransitionRoom {
     eventId: string;
     saleGeneration: string;
     transitionId: string;
-  }): Promise<{ kind: "fenced" | "conflict"; unresolved?: number }>;
+  }): Promise<{ kind: "fenced" | "draining" | "conflict"; unresolved?: number }>;
 }
 
 export async function coordinateSaleTransition(options: {

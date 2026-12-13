@@ -175,7 +175,7 @@ export class WaitingRoom extends DurableObject {
     return this.ctx.id.name === waitingRoomName(identity.eventId, identity.saleGeneration);
   }
 
-  /** Trusted internal RPC only; this fence is irreversible for this generation. */
+  /** Trusted internal RPC only; persist the fence only after all entries are terminal. */
   async fenceForTransition(input: { eventId: string; saleGeneration: string; transitionId: string }) {
     const eventId = uuidSchema.safeParse(input?.eventId);
     const generation = uuidSchema.safeParse(input?.saleGeneration);
@@ -194,12 +194,13 @@ export class WaitingRoom extends DurableObject {
         .toArray()[0];
       const transitionId = transition.data.toLowerCase();
       if (previous && previous.transition_id !== transitionId) return { kind: "conflict" as const };
-      if (!previous) sql.exec("INSERT INTO transition_fence(id,transition_id) VALUES(1,?)", transitionId);
       const unresolved = sql
         .exec<{ count: number }>(
           "SELECT COUNT(*) AS count FROM waiting_entries WHERE status NOT IN ('CONFIRMED','REJECTED')",
         )
         .one().count;
+      if (unresolved > 0) return { kind: "draining" as const, unresolved };
+      if (!previous) sql.exec("INSERT INTO transition_fence(id,transition_id) VALUES(1,?)", transitionId);
       return { kind: "fenced" as const, unresolved };
     });
     if (result.kind === "fenced") await this.ctx.storage.sync();
