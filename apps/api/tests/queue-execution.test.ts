@@ -45,6 +45,7 @@ it("atomically confirms one booking, inventory and outbox with fenced duplicate 
   if (!claim) throw new Error("missing claim");
   const result = await executeClaim(pool, claim);
   expect(result).toMatchObject({ status: "CONFIRMED" });
+  if (!result || result.status !== "CONFIRMED") throw new Error("expected confirmation");
   expect(await executeClaim(pool, claim)).toBeNull();
   expect(
     (await pool.query("SELECT available_seats FROM events WHERE id=$1", [eventId])).rows[0].available_seats,
@@ -54,7 +55,7 @@ it("atomically confirms one booking, inventory and outbox with fenced duplicate 
   ]);
   expect(
     (await pool.query("SELECT status,booking_id FROM booking_requests WHERE id=$1", [requestId])).rows[0],
-  ).toMatchObject({ status: "CONFIRMED", booking_id: result!.bookingId });
+  ).toMatchObject({ status: "CONFIRMED", booking_id: result.bookingId });
   expect((await pool.query("SELECT event_type,aggregate_id FROM booking_outbox")).rows).toEqual([
     { event_type: "BOOKING_CONFIRMED", aggregate_id: requestId },
   ]);
@@ -75,4 +76,23 @@ it("rejects insufficient seats and writes a matching outbox without changing inv
   expect((await pool.query("SELECT event_type FROM booking_outbox")).rows[0].event_type).toBe(
     "BOOKING_REJECTED",
   );
+});
+
+it("rolls back booking and inventory if outbox persistence fails", async () => {
+  const claim = await claimNextForSale(pool, eventId, saleGeneration, "worker", 30);
+  if (!claim) throw new Error("missing claim");
+  await pool.query("ALTER TABLE booking_outbox ADD CONSTRAINT test_fail_outbox CHECK (false) NOT VALID");
+  try {
+    await expect(executeClaim(pool, claim)).rejects.toThrow();
+    expect(
+      (await pool.query("SELECT available_seats FROM events WHERE id=$1", [eventId])).rows[0].available_seats,
+    ).toBe(3);
+    expect((await pool.query("SELECT count(*)::int AS count FROM bookings")).rows[0].count).toBe(0);
+    expect(
+      (await pool.query("SELECT status FROM booking_requests WHERE id=$1", [requestId])).rows[0].status,
+    ).toBe("PROCESSING");
+  } finally {
+    await pool.query("ALTER TABLE booking_outbox DROP CONSTRAINT test_fail_outbox");
+  }
+  expect(await executeClaim(pool, claim)).toMatchObject({ status: "CONFIRMED" });
 });
