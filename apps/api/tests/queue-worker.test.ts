@@ -1,0 +1,69 @@
+import { createHash, randomUUID } from "node:crypto";
+import { afterAll, beforeEach, expect, it } from "vitest";
+import { makePool, resetDb } from "./helpers.js";
+import { admitBookingRequest } from "../src/modules/booking-queue/admission-repository.js";
+import { runBookingWorkerCycle } from "../src/modules/booking-queue/worker.js";
+
+const pool = makePool(8);
+beforeEach(async () => resetDb(pool));
+afterAll(async () => pool.end());
+
+async function fixture(code: string) {
+  const eventId = randomUUID(),
+    saleGeneration = randomUUID(),
+    userId = randomUUID();
+  await pool.query("INSERT INTO users(id,email,display_name,password_hash) VALUES ($1,$2,'Test','hash')", [
+    userId,
+    `${code}@worker.invalid`,
+  ]);
+  await pool.query(
+    "INSERT INTO events(id,code,name,venue,category,starts_at,price_paise,capacity,available_seats) VALUES ($1,$2,'Test','Hall','CONCERT',now()+interval '1 day',100,2,2)",
+    [eventId, code],
+  );
+  await pool.query(
+    "INSERT INTO event_sales(event_id,sale_generation,booking_mode,sale_status,sale_opens_at,sale_closes_at) VALUES ($1,$2,'QUEUED','SALE_OPEN',now()-interval '1 hour',now()+interval '1 hour')",
+    [eventId, saleGeneration],
+  );
+  const admission = await admitBookingRequest(pool, {
+    eventId,
+    saleGeneration,
+    userId,
+    sequenceNumber: 1,
+    quantity: 1,
+    admissionId: randomUUID(),
+    waitingEntryId: randomUUID(),
+    payloadHash: createHash("sha256")
+      .update(JSON.stringify([eventId, saleGeneration, userId, 1]))
+      .digest("hex"),
+  });
+  return { eventId, saleGeneration, requestId: admission.bookingRequestId };
+}
+
+it("claims and executes available work exactly once across concurrent cycles", async () => {
+  const item = await fixture("WORKER1");
+  await Promise.all([runBookingWorkerCycle(pool, "worker-a"), runBookingWorkerCycle(pool, "worker-b")]);
+  expect(
+    (await pool.query("SELECT status FROM booking_requests WHERE id=$1", [item.requestId])).rows[0].status,
+  ).toBe("CONFIRMED");
+  expect((await pool.query("SELECT count(*)::int AS count FROM bookings")).rows[0].count).toBe(1);
+  expect(
+    (await pool.query("SELECT available_seats FROM events WHERE id=$1", [item.eventId])).rows[0]
+      .available_seats,
+  ).toBe(1);
+  expect((await pool.query("SELECT count(*)::int AS count FROM booking_outbox")).rows[0].count).toBe(1);
+});
+
+it("skips a blocked sale and executes another eligible sale", async () => {
+  const blocked = await fixture("BLOCKED");
+  const ready = await fixture("READY");
+  await pool.query("UPDATE booking_requests SET next_attempt_at=now()+interval '1 hour' WHERE id=$1", [
+    blocked.requestId,
+  ]);
+  await runBookingWorkerCycle(pool, "worker-c");
+  expect(
+    (await pool.query("SELECT status FROM booking_requests WHERE id=$1", [blocked.requestId])).rows[0].status,
+  ).toBe("PENDING");
+  expect(
+    (await pool.query("SELECT status FROM booking_requests WHERE id=$1", [ready.requestId])).rows[0].status,
+  ).toBe("CONFIRMED");
+});
