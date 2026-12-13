@@ -74,13 +74,29 @@ async function signed(body: string, nonce = randomUUID(), target = path) {
 it("authenticates a current sale authority snapshot and rejects nonce replay and stale generations", async () => {
   const target = "/internal/sales/authority";
   const body = JSON.stringify({ eventId, saleGeneration });
+  await pool.query("DELETE FROM booking_worker_heartbeats");
   const headers = await signed(body, randomUUID(), target);
   const result = await request(app).post(target).set(headers).send(body);
   expect(result.status).toBe(200);
   expect(result.body).toMatchObject({
     sale: { eventId, saleGeneration, bookingMode: "QUEUED", saleStatus: "SALE_OPEN" },
     inventoryAvailable: true,
+    backendHealthy: false,
   });
+  await pool.query(
+    "INSERT INTO booking_worker_heartbeats(worker_id, expires_at) VALUES ('test-worker', clock_timestamp() + interval '1 minute')",
+  );
+  const healthy = await request(app)
+    .post(target)
+    .set(await signed(body, randomUUID(), target))
+    .send(body);
+  expect(healthy.body.backendHealthy).toBe(true);
+  await pool.query("UPDATE booking_worker_heartbeats SET expires_at=clock_timestamp()-interval '1 second'");
+  const expired = await request(app)
+    .post(target)
+    .set(await signed(body, randomUUID(), target))
+    .send(body);
+  expect(expired.body.backendHealthy).toBe(false);
   expect((await request(app).post(target).set(headers).send(body)).status).toBe(401);
   await pool.query("UPDATE events SET available_seats=0 WHERE id=$1", [eventId]);
   await pool.query("UPDATE event_sales SET sale_status='PAUSED' WHERE event_id=$1", [eventId]);
