@@ -20,3 +20,12 @@ Delivery scheduling, outbox reconciliation, execution leases and fencing,
 nonce cleanup scheduling, internal traffic protection and a full queued browser
 journey still need implementation and verification. A sale-generation fence and
 recovery of earlier-generation entries are prerequisites for mode transitions.
+
+Subsequent local verification: 120 API tests passed against PostgreSQL, 36 edge
+runtime tests passed, and workspace typecheck, lint and formatting passed. A
+local PostgreSQL outbox sender delivered a seeded result to Wrangler and SQLite;
+after a deliberately lost acknowledgment, a retry preserved the same confirmed
+booking and marked the message delivered. This was not an end-to-end booking
+test. A worker fairness regression also verified that 32 locked sales do not
+indefinitely hide a later eligible sale. Automatic admission, sale transition
+fencing and the full browser journey remain incomplete.
