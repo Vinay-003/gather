@@ -3,9 +3,11 @@ import { armAdmissionWakeup } from "./alarm.js";
 import { deliverNextAdmission } from "./admission-delivery.js";
 import { pumpAdmissions } from "./admission-pump.js";
 import { fetchSaleAuthority } from "./sale-authority.js";
+import { reconcileAdmission } from "./reconciliation.js";
 import { parseInternalKey } from "./transition-coordinator.js";
 import {
   type AdmissionRequest,
+  type InternalSigningKey,
   admissionResponseSchema,
   type SaleConfig,
   saleConfigSchema,
@@ -185,6 +187,9 @@ export class WaitingRoom extends DurableObject {
         CREATE TABLE IF NOT EXISTS result_nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS sale_notifications (
           id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, payload TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS reconciliation_checks (
+          admission_id TEXT PRIMARY KEY, checked_at INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS transition_fence (
           id INTEGER PRIMARY KEY CHECK (id = 1), transition_id TEXT NOT NULL
@@ -556,6 +561,14 @@ export class WaitingRoom extends DurableObject {
       acknowledgeAdmission: (ack: AdmissionAcknowledgment) => this.acknowledgeAdmission(ack),
     };
     try {
+      await this.reconcilePending(
+        eventId,
+        saleGeneration,
+        origin,
+        key,
+        (request) => fetch(request),
+        this.#admissionLocal,
+      );
       const outcome = await pumpAdmissions({
         fetchAuthority: () =>
           fetchSaleAuthority({
@@ -581,7 +594,7 @@ export class WaitingRoom extends DurableObject {
         await this.ctx.storage.setAlarm(Date.now() + 15_000);
       } else if (outcome.kind === "bounded" || outcome.kind === "at_capacity") {
         await this.ctx.storage.setAlarm(Date.now() + 5_000);
-      } else if (outcome.kind === "paused" && this.#unresolvedCount() > 0) {
+      } else if ((outcome.kind === "paused" || outcome.kind === "empty") && this.#unresolvedCount() > 0) {
         // Transient pauses (worker heartbeat lost, sale not yet open) must not
         // strand the room: re-check slowly until readiness or the window arrives.
         await this.ctx.storage.setAlarm(Date.now() + 60_000);
@@ -590,6 +603,44 @@ export class WaitingRoom extends DurableObject {
       // Invalid authority/delivery configuration cannot admit anyone; retry
       // slowly instead of spinning, and a later join or drain re-arms sooner.
       await this.ctx.storage.setAlarm(Date.now() + 60_000).catch(() => {});
+    }
+  }
+
+  /** Bounded reconciliation is independent of notification delivery. */
+  async reconcilePending(
+    eventId: string,
+    saleGeneration: string,
+    origin: string,
+    key: InternalSigningKey,
+    forward: (request: Request) => Promise<Response>,
+    local = false,
+  ): Promise<void> {
+    if (this.ctx.id.name !== waitingRoomName(eventId, saleGeneration)) return;
+    const rows = this.ctx.storage.sql
+      .exec<{ admission_id: string }>(
+        `SELECT d.admission_id FROM waiting_entries w JOIN admission_deliveries d ON d.waiting_entry_id=w.id
+       LEFT JOIN reconciliation_checks c ON c.admission_id=d.admission_id
+       WHERE w.status IN ('ADMITTING','ADMITTED','PROCESSING') ORDER BY COALESCE(c.checked_at,0), w.sequence_number LIMIT 10`,
+      )
+      .toArray();
+    for (const row of rows) {
+      const notification = await reconcileAdmission({
+        eventId,
+        saleGeneration,
+        admissionId: row.admission_id,
+        origin,
+        key,
+        forward,
+        local,
+      });
+      this.ctx.storage.sql.exec(
+        `INSERT INTO reconciliation_checks(admission_id,checked_at) VALUES(?,?)
+        ON CONFLICT(admission_id) DO UPDATE SET checked_at=excluded.checked_at`,
+        row.admission_id,
+        Date.now(),
+      );
+      if (notification)
+        await this.receiveResult(notification, crypto.randomUUID(), Math.floor(Date.now() / 1000));
     }
   }
 
