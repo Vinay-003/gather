@@ -103,6 +103,22 @@ export const saleConfigSchema = z
     }
   });
 
+export const saleTransitionNextConfigSchema = z.strictObject({
+  saleGeneration: z.uuid(),
+  bookingMode: bookingModeSchema,
+  queuePolicy: queuePolicySchema,
+  waitingRoomOpensAt: utcTimestampSchema.nullable(),
+  saleOpensAt: utcTimestampSchema.nullable(),
+  saleClosesAt: utcTimestampSchema.nullable(),
+  maxTicketsPerUser: quantitySchema,
+  admissionBatchSize: batchSizeSchema,
+});
+export const saleTransitionRequestSchema = z.strictObject({
+  saleGeneration: z.uuid(),
+  transitionId: z.uuid(),
+  nextSale: saleTransitionNextConfigSchema,
+});
+
 export const waitingRoomJoinSchema = z.strictObject({
   quantity: quantitySchema,
   idempotencyKey: z.uuid(),

@@ -9,6 +9,7 @@ import {
   uuidSchema,
   waitingRoomJoinSchema,
   waitingRoomStatusSchema,
+  saleTransitionRequestSchema,
   queueResultNotificationSchema,
   verifyInternalRequest,
   type SaleConfig,
@@ -17,6 +18,7 @@ import {
 import { saleAcceptsJoins, waitingRoomName } from "./durable-objects/waiting-room.js";
 import type { verifyAccessToken } from "./security/auth.js";
 import { verifyTurnstile } from "./security/turnstile.js";
+import { coordinateSaleTransition, parseInternalKey } from "./durable-objects/transition-coordinator.js";
 import {
   checkRateLimit,
   rateLimitWindowSeconds,
@@ -37,6 +39,7 @@ export interface GatewayEnv extends RateLimitEnv {
   TURNSTILE_HOSTNAME?: string;
   TURNSTILE_ACTION?: string;
   INTERNAL_RESULT_KEYS?: string;
+  INTERNAL_ADMISSION_KEYS?: string;
   WAITING_ROOM?: { getByName(name: string): WaitingRoomRemote };
 }
 
@@ -64,6 +67,10 @@ interface WaitingRoomRemote {
     nonce: string,
     timestamp: number,
   ): Promise<{ kind: string }>;
+  fenceForTransition?(input: { eventId: string; saleGeneration: string; transitionId: string }): Promise<{
+    kind: "fenced" | "conflict";
+    unresolved?: number;
+  }>;
 }
 
 interface GatewayDeps {
@@ -80,13 +87,15 @@ type BodySchema =
   | typeof loginSchema
   | typeof registerSchema
   | typeof updateEventSchema
-  | typeof waitingRoomJoinSchema;
+  | typeof waitingRoomJoinSchema
+  | typeof saleTransitionRequestSchema;
 
 interface Route {
   pattern: RegExp;
   methods: Partial<Record<string, BodySchema | null>>;
   public?: boolean;
   waitingRoom?: boolean;
+  transition?: boolean;
   rateLimits?: Partial<Record<string, RateLimitScope>>;
 }
 
@@ -108,6 +117,14 @@ const routes: Route[] = [
   },
   { pattern: /^\/api\/auth\/me$/, methods: { GET: null } },
   { pattern: /^\/api\/admin\/events$/, methods: { GET: null }, rateLimits: { GET: "admin-events" } },
+  {
+    pattern: /^\/api\/admin\/events\/([^/]+)\/sale-transition$/,
+    methods: {
+      POST: saleTransitionRequestSchema,
+    },
+    transition: true,
+    rateLimits: { POST: "admin-events" },
+  },
   { pattern: /^\/api\/events\/([^/]+)\/sale$/, methods: { GET: null } },
   {
     pattern: /^\/api\/events\/([^/]+)\/waiting-room\/join$/,
@@ -622,6 +639,52 @@ export function createGateway({
       }
       const schema = match.route.methods[method] ?? null;
       const { body } = await validateBody(request, schema, timeoutMs);
+
+      if (match.route.transition) {
+        if (
+          !match.id ||
+          !principal ||
+          !body ||
+          !settings.WAITING_ROOM ||
+          settings.HIGH_DEMAND_BOOKING_ENABLED !== "true" ||
+          !settings.INTERNAL_ADMISSION_KEYS
+        ) {
+          throw waitingRoomUnavailable();
+        }
+        let transitionValue: unknown;
+        try {
+          transitionValue = JSON.parse(
+            new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body),
+          );
+        } catch {
+          throw new GatewayError(400, "VALIDATION_ERROR", "Invalid transition JSON");
+        }
+        const parsedTransition = saleTransitionRequestSchema.safeParse(transitionValue);
+        if (!parsedTransition.success) throw new GatewayError(400, "VALIDATION_ERROR", "Invalid transition");
+        const parsedKey = settings.INTERNAL_ADMISSION_KEYS.split(",").map(parseInternalKey);
+        if (parsedKey.some((key) => key === null) || parsedKey.length === 0) throw waitingRoomUnavailable();
+        const transitionInput = parsedTransition.data;
+        const room = settings.WAITING_ROOM.getByName(
+          waitingRoomName(match.id.toLowerCase(), transitionInput.saleGeneration.toLowerCase()),
+        );
+        if (!room.fenceForTransition) throw waitingRoomUnavailable();
+        const transition = await coordinateSaleTransition({
+          input: {
+            eventId: match.id.toLowerCase(),
+            saleGeneration: transitionInput.saleGeneration.toLowerCase(),
+            transitionId: transitionInput.transitionId.toLowerCase(),
+            nextSale: transitionInput.nextSale,
+          },
+          authorization: request.headers.get("authorization")!,
+          origin: settings.BACKEND_ORIGIN,
+          local,
+          key: parsedKey[0]!,
+          room,
+          forward,
+          timeoutMs,
+        });
+        return Response.json(transition.body, { status: transition.status, headers });
+      }
 
       const destination = parseConfiguredOrigin(settings.BACKEND_ORIGIN, local);
       destination.pathname = url.pathname;
