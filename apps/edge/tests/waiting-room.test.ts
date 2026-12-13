@@ -38,6 +38,38 @@ function setup(eventId = crypto.randomUUID(), saleGeneration = crypto.randomUUID
 }
 
 describe("SQLite waiting room", () => {
+  it("delivers accepted entries after sale closure for a definitive backend outcome", async () => {
+    const { stub, input, sale } = setup();
+    expect(await stub.join(input(), sale)).toMatchObject({ kind: "entry" });
+    const closed = { ...sale, saleStatus: "CLOSED" as const };
+    expect(
+      await stub.prepareAdmission(closed, { backendHealthy: true, inventoryAvailable: false }),
+    ).toMatchObject({ kind: "prepared" });
+  });
+
+  it("drains accepted entries after a transition sale window expires", async () => {
+    const { stub, input, sale } = setup();
+    expect(await stub.join(input(), sale)).toMatchObject({ kind: "entry" });
+    expect(
+      await stub.beginTransitionDrain({
+        eventId: sale.eventId,
+        saleGeneration: sale.saleGeneration,
+        transitionId: crypto.randomUUID(),
+      }),
+    ).toMatchObject({ kind: "draining" });
+    const paused = {
+      ...sale,
+      saleStatus: "PAUSED" as const,
+      saleClosesAt: new Date(Date.now() - 1000).toISOString(),
+    };
+    expect(
+      await stub.prepareAdmission(paused, {
+        backendHealthy: true,
+        inventoryAvailable: false,
+        transitionDraining: true,
+      }),
+    ).toMatchObject({ kind: "prepared" });
+  });
   it("keeps a generation unfenced while unresolved entries drain", async () => {
     const { stub, getStub, input, sale } = setup();
     const first = input();
@@ -75,6 +107,15 @@ describe("SQLite waiting room", () => {
     const second = input();
     await stub.join(first, sale);
     await stub.join(second, sale);
+    // The signed draining flag alone is not enough without a persisted intent.
+    const pausedSale = { ...sale, saleStatus: "PAUSED" as const };
+    expect(
+      await stub.prepareAdmission(pausedSale, {
+        backendHealthy: true,
+        inventoryAvailable: false,
+        transitionDraining: true,
+      }),
+    ).toEqual({ kind: "paused" });
     const transitionId = crypto.randomUUID();
     const identity = { eventId: sale.eventId, saleGeneration: sale.saleGeneration, transitionId };
     expect(await stub.beginTransitionDrain(identity)).toEqual({ kind: "draining", unresolved: 2 });
@@ -84,9 +125,9 @@ describe("SQLite waiting room", () => {
     // The intent survives eviction and a different transition cannot take over.
     await evictDurableObject(stub);
     expect(await getStub().beginTransitionDrain(identity)).toEqual({ kind: "draining", unresolved: 2 });
-    expect(
-      await getStub().beginTransitionDrain({ ...identity, transitionId: crypto.randomUUID() }),
-    ).toEqual({ kind: "conflict" });
+    expect(await getStub().beginTransitionDrain({ ...identity, transitionId: crypto.randomUUID() })).toEqual({
+      kind: "conflict",
+    });
     expect(await getStub().fenceForTransition(identity)).toEqual({ kind: "draining", unresolved: 2 });
 
     // Accepted entries keep moving while the sale is PAUSED for the transition,

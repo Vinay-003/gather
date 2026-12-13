@@ -1,5 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 import { armAdmissionWakeup } from "./alarm.js";
+import { deliverNextAdmission } from "./admission-delivery.js";
+import { pumpAdmissions } from "./admission-pump.js";
+import { fetchSaleAuthority } from "./sale-authority.js";
+import { parseInternalKey } from "./transition-coordinator.js";
 import {
   type AdmissionRequest,
   admissionResponseSchema,
@@ -35,6 +39,8 @@ export type WaitingRoomFindResult =
 export interface AdmissionReadiness {
   backendHealthy: boolean;
   inventoryAvailable: boolean;
+  /** Signed authority says this sale is PAUSED only so accepted entries can drain. */
+  transitionDraining?: boolean;
   maxOutstanding?: number;
 }
 
@@ -125,10 +131,23 @@ async function hashPayload(input: WaitingRoomJoinInput): Promise<string> {
 /** Internal RPC object. Only trusted Worker handlers may supply authoritative sale data. */
 export class WaitingRoom extends DurableObject {
   #admissionAlarmEnabled: boolean;
+  #admissionOrigin: string | undefined;
+  #admissionKey: ReturnType<typeof parseInternalKey>;
+  #admissionLocal: boolean;
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
-    this.#admissionAlarmEnabled =
-      (env as Cloudflare.Env & { ADMISSION_ALARM_ENABLED?: string }).ADMISSION_ALARM_ENABLED === "true";
+    const alarmEnv = env as Cloudflare.Env & {
+      ADMISSION_ALARM_ENABLED?: string;
+      BACKEND_ORIGIN?: string;
+      INTERNAL_ADMISSION_KEYS?: string;
+      LOCAL_DEVELOPMENT?: string;
+    };
+    this.#admissionAlarmEnabled = alarmEnv.ADMISSION_ALARM_ENABLED === "true";
+    this.#admissionOrigin = alarmEnv.BACKEND_ORIGIN;
+    this.#admissionLocal = alarmEnv.LOCAL_DEVELOPMENT === "true";
+    const parsedKeys = alarmEnv.INTERNAL_ADMISSION_KEYS?.split(",").map(parseInternalKey) ?? [];
+    this.#admissionKey =
+      parsedKeys.length > 0 && parsedKeys.every((key) => key !== null) ? (parsedKeys[0] ?? null) : null;
     ctx.storage.transactionSync(() => {
       ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS admission_state (
@@ -167,12 +186,69 @@ export class WaitingRoom extends DurableObject {
         CREATE TABLE IF NOT EXISTS transition_fence (
           id INTEGER PRIMARY KEY CHECK (id = 1), transition_id TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS transition_drain_intent (
+          id INTEGER PRIMARY KEY CHECK (id = 1), transition_id TEXT NOT NULL
+        );
       `);
     });
   }
 
   #matchesObject(identity: WaitingRoomEntryIdentity): boolean {
     return this.ctx.id.name === waitingRoomName(identity.eventId, identity.saleGeneration);
+  }
+
+  #drainIntent(): string | null {
+    return (
+      this.ctx.storage.sql
+        .exec<{ transition_id: string }>("SELECT transition_id FROM transition_drain_intent WHERE id=1")
+        .toArray()[0]?.transition_id ?? null
+    );
+  }
+
+  #unresolvedCount(): number {
+    return this.ctx.storage.sql
+      .exec<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM waiting_entries WHERE status NOT IN ('CONFIRMED','REJECTED')",
+      )
+      .one().count;
+  }
+
+  /**
+   * Trusted internal RPC only. Persist the intent to drain accepted entries
+   * before the coordinator pumps them; new joins stop immediately while
+   * replay of an accepted entry still returns its position. The irreversible
+   * fence is still only persisted by fenceForTransition at zero unresolved.
+   */
+  async beginTransitionDrain(input: { eventId: string; saleGeneration: string; transitionId: string }) {
+    const eventId = uuidSchema.safeParse(input?.eventId);
+    const generation = uuidSchema.safeParse(input?.saleGeneration);
+    const transition = uuidSchema.safeParse(input?.transitionId);
+    if (
+      !eventId.success ||
+      !generation.success ||
+      !transition.success ||
+      this.ctx.id.name !== waitingRoomName(eventId.data, generation.data)
+    )
+      return { kind: "conflict" as const };
+    const transitionId = transition.data.toLowerCase();
+    // Arm first, as in join: a wakeup for work that never persisted is harmless.
+    await armAdmissionWakeup(this.ctx.storage, this.#admissionAlarmEnabled, Date.now() + 1_000);
+    const result = this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const intent = this.#drainIntent();
+      if (intent && intent !== transitionId) return { kind: "conflict" as const };
+      const fence = sql
+        .exec<{ transition_id: string }>("SELECT transition_id FROM transition_fence WHERE id=1")
+        .toArray()[0];
+      if (fence && fence.transition_id !== transitionId) return { kind: "conflict" as const };
+      const unresolved = this.#unresolvedCount();
+      if (fence) return { kind: "fenced" as const, unresolved };
+      if (!intent)
+        sql.exec("INSERT INTO transition_drain_intent(id,transition_id) VALUES(1,?)", transitionId);
+      return { kind: "draining" as const, unresolved };
+    });
+    if (result.kind !== "conflict") await this.ctx.storage.sync();
+    return result;
   }
 
   /** Trusted internal RPC only; persist the fence only after all entries are terminal. */
@@ -194,11 +270,9 @@ export class WaitingRoom extends DurableObject {
         .toArray()[0];
       const transitionId = transition.data.toLowerCase();
       if (previous && previous.transition_id !== transitionId) return { kind: "conflict" as const };
-      const unresolved = sql
-        .exec<{ count: number }>(
-          "SELECT COUNT(*) AS count FROM waiting_entries WHERE status NOT IN ('CONFIRMED','REJECTED')",
-        )
-        .one().count;
+      const intent = this.#drainIntent();
+      if (intent && intent !== transitionId) return { kind: "conflict" as const };
+      const unresolved = this.#unresolvedCount();
       if (unresolved > 0) return { kind: "draining" as const, unresolved };
       if (!previous) sql.exec("INSERT INTO transition_fence(id,transition_id) VALUES(1,?)", transitionId);
       return { kind: "fenced" as const, unresolved };
@@ -285,6 +359,8 @@ export class WaitingRoom extends DurableObject {
     if (result.type !== "BOOKING_CONFIRMED" && result.type !== "BOOKING_REJECTED")
       return { kind: "conflict" };
     const payload = JSON.stringify(result);
+    // A terminal result frees outstanding capacity; wake the pump after it.
+    await armAdmissionWakeup(this.ctx.storage, this.#admissionAlarmEnabled, Date.now() + 5_000);
     const outcome = this.ctx.storage.transactionSync(
       (): { kind: "applied" | "duplicate" | "replay" | "conflict" } => {
         const sql = this.ctx.storage.sql;
@@ -378,12 +454,12 @@ export class WaitingRoom extends DurableObject {
     const hash = await hashPayload(intent);
     // Arm first; if process termination follows before SQLite commits, the
     // alarm is harmless. The opposite ordering could strand an accepted entry.
-    await armAdmissionWakeup(this.ctx.storage, this.#admissionAlarmEnabled, Date.now() + 60_000);
+    await armAdmissionWakeup(this.ctx.storage, this.#admissionAlarmEnabled, Date.now() + 5_000);
     const result = this.ctx.storage.transactionSync<WaitingRoomJoinResult>(() => {
       const existing = this.findJoin(intent);
       if (existing.kind !== "missing") return existing;
 
-      if (this.#fenced()) return { kind: "sale_unavailable" };
+      if (this.#fenced() || this.#drainIntent()) return { kind: "sale_unavailable" };
 
       const now = Date.now();
       if (!saleAcceptsJoins(config.data, now)) return { kind: "sale_unavailable" };
@@ -425,14 +501,67 @@ export class WaitingRoom extends DurableObject {
     return result;
   }
 
-  /** Advisory wake only. Delivery remains fail-closed until trusted scheduling is wired. */
+  /**
+   * Bounded admission pump. Cloudflare clears the one-shot alarm before
+   * invoking this handler, so unfinished work re-arms explicitly: sooner for
+   * at-capacity/bounded batches, slower for uncertain deliveries, and never
+   * for an empty or paused room. Any missing or invalid configuration is
+   * fail-closed and simply does not deliver.
+   */
   async alarm(): Promise<void> {
-    // Cloudflare clears the one-shot alarm before invoking this handler.
-    // Do not poll or re-arm without a verified sale, worker readiness and fence.
+    if (!this.#admissionAlarmEnabled) return;
+    if (this.#fenced()) return;
+    const origin = this.#admissionOrigin;
+    const key = this.#admissionKey;
+    if (!origin || !key) return;
+    const [eventId, saleGeneration] = (this.ctx.id.name ?? "").split(":");
+    if (!eventId || !saleGeneration) return;
+    if (!uuidSchema.safeParse(eventId).success || !uuidSchema.safeParse(saleGeneration).success) return;
+    const room = {
+      prepareAdmission: (sale: SaleConfig, readiness: AdmissionReadiness) =>
+        this.prepareAdmission(sale, readiness),
+      acknowledgeAdmission: (ack: AdmissionAcknowledgment) => this.acknowledgeAdmission(ack),
+    };
+    try {
+      const outcome = await pumpAdmissions({
+        fetchAuthority: () =>
+          fetchSaleAuthority({
+            eventId,
+            saleGeneration,
+            origin,
+            key,
+            forward: (request) => fetch(request),
+            local: this.#admissionLocal,
+          }),
+        deliver: ({ sale, readiness }) =>
+          deliverNextAdmission({
+            room,
+            sale,
+            readiness,
+            origin,
+            key,
+            forward: (request) => fetch(request),
+            local: this.#admissionLocal,
+          }),
+      });
+      if (outcome.kind === "retry") {
+        await this.ctx.storage.setAlarm(Date.now() + 15_000);
+      } else if (outcome.kind === "bounded" || outcome.kind === "at_capacity") {
+        await this.ctx.storage.setAlarm(Date.now() + 5_000);
+      } else if (outcome.kind === "paused" && this.#unresolvedCount() > 0) {
+        // Transient pauses (worker heartbeat lost, sale not yet open) must not
+        // strand the room: re-check slowly until readiness or the window arrives.
+        await this.ctx.storage.setAlarm(Date.now() + 60_000);
+      }
+    } catch {
+      // Invalid authority/delivery configuration cannot admit anyone; retry
+      // slowly instead of spinning, and a later join or drain re-arms sooner.
+      await this.ctx.storage.setAlarm(Date.now() + 60_000).catch(() => {});
+    }
   }
 
-  // Internal scaffolding. The eventual scheduler must establish readiness
-  // from trusted backends and deliver through the signed admission protocol.
+  // Readiness is supplied by the caller from the signed sale authority
+  // snapshot; delivery goes through the signed admission protocol.
   async prepareAdmission(sale: SaleConfig, readiness: AdmissionReadiness): Promise<PrepareAdmissionResult> {
     const parsed = saleConfigSchema.safeParse(sale);
     if (
@@ -455,15 +584,29 @@ export class WaitingRoom extends DurableObject {
           sequence,
         )
         .toArray()[0];
+      const terminalSale =
+        config.saleStatus === "CLOSED" ||
+        config.saleStatus === "SOLD_OUT" ||
+        (config.saleStatus === "SALE_OPEN" &&
+          !!config.saleClosesAt &&
+          now >= Date.parse(config.saleClosesAt));
+      // During a transition the sale is PAUSED in PostgreSQL. Accepted entries
+      // must still drain: inventory no longer gates preparation because the
+      // execution worker rejects terminally when seats run out, and the
+      // database admits draining requests only until its signed fence lands.
       const canPrepare =
         !this.#fenced() &&
         readiness?.backendHealthy === true &&
-        readiness.inventoryAvailable === true &&
         Number.isInteger(limit) &&
         limit >= 1 &&
         limit <= 100 &&
-        config.saleStatus === "SALE_OPEN" &&
-        saleAcceptsJoins(config, now);
+        ((config.saleStatus === "SALE_OPEN" &&
+          readiness.inventoryAvailable === true &&
+          saleAcceptsJoins(config, now)) ||
+          (this.#drainIntent() !== null &&
+            readiness?.transitionDraining === true &&
+            config.saleStatus === "PAUSED") ||
+          (config.bookingMode === "QUEUED" && config.queuePolicy === "FIFO" && terminalSale));
       if (!head) return { kind: canPrepare ? "empty" : "paused" };
       let admissionId = head.admission_id;
       if (head.status === "WAITING" && !admissionId) {

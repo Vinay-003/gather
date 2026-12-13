@@ -4,9 +4,19 @@ import {
   type InternalSigningKey,
   type SaleConfig,
 } from "@gather/contracts";
-import type { AdmissionReadiness, WaitingRoom } from "./waiting-room.js";
+import type {
+  AdmissionAcknowledgment,
+  AdmissionReadiness,
+  AcknowledgeAdmissionResult,
+  PrepareAdmissionResult,
+} from "./waiting-room.js";
 
-type Room = Pick<DurableObjectStub<WaitingRoom>, "prepareAdmission" | "acknowledgeAdmission">;
+export interface AdmissionRoom {
+  prepareAdmission(sale: SaleConfig, readiness: AdmissionReadiness): Promise<PrepareAdmissionResult>;
+  acknowledgeAdmission(input: AdmissionAcknowledgment): Promise<AcknowledgeAdmissionResult>;
+}
+
+type Room = AdmissionRoom;
 type Options = {
   room: Room;
   sale: SaleConfig;
@@ -15,18 +25,19 @@ type Options = {
   key: InternalSigningKey;
   forward: (request: Request) => Promise<Response>;
   timeoutMs?: number;
+  local?: boolean;
 };
 
-/** One ordered attempt. Scheduling, trustworthy readiness and retry backoff are separate responsibilities. */
-export async function deliverNextAdmission(
-  options: Options,
-): Promise<
+export type AdmissionDeliveryResult =
   | { kind: "delivered"; bookingRequestId: string }
-  | { kind: "retry" | "paused" | "empty" | "at_capacity" | "sale_mismatch" }
-> {
+  | { kind: "retry" | "paused" | "empty" | "at_capacity" | "sale_mismatch" };
+
+/** One ordered attempt. Scheduling, trustworthy readiness and retry backoff are separate responsibilities. */
+export async function deliverNextAdmission(options: Options): Promise<AdmissionDeliveryResult> {
   const origin = new URL(options.origin);
+  const loopback = /^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(origin.hostname);
   if (
-    origin.protocol !== "https:" ||
+    (origin.protocol !== "https:" && !(options.local && origin.protocol === "http:" && loopback)) ||
     origin.username ||
     origin.password ||
     origin.pathname !== "/" ||

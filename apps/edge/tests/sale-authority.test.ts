@@ -51,8 +51,7 @@ it("authenticates authority requests and rejects stale, malformed or unavailable
   expect(
     await fetchSaleAuthority({
       ...options,
-      forward: async () =>
-        Response.json({ sale, inventoryAvailable: true, backendHealthy: true }),
+      forward: async () => Response.json({ sale, inventoryAvailable: true, backendHealthy: true }),
     }),
   ).toEqual({ sale, inventoryAvailable: true, backendHealthy: true, transitionDraining: false });
   // A non-boolean transitionDraining is rejected rather than trusted.

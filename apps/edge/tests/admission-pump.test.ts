@@ -29,7 +29,6 @@ describe("bounded admission pump", () => {
     const readinessSeen: unknown[] = [];
     let step = 0;
     const result = await pumpAdmissions({
-      room: {},
       fetchAuthority: async () => authority(),
       deliver: async ({ readiness }) => {
         readinessSeen.push(readiness);
@@ -57,7 +56,6 @@ describe("bounded admission pump", () => {
       .mockResolvedValueOnce({ kind: "delivered", bookingRequestId: crypto.randomUUID() })
       .mockResolvedValueOnce({ kind: "retry" });
     const result = await pumpAdmissions({
-      room: {},
       fetchAuthority: async () => authority(),
       deliver,
     });
@@ -68,7 +66,6 @@ describe("bounded admission pump", () => {
   it("fails closed without delivering when authority is unavailable", async () => {
     const deliver = vi.fn();
     const result = await pumpAdmissions({
-      room: {},
       fetchAuthority: async () => null,
       deliver,
     });
@@ -78,7 +75,6 @@ describe("bounded admission pump", () => {
 
   it("bounds work per invocation and reports at-capacity and paused outcomes", async () => {
     const always = await pumpAdmissions({
-      room: {},
       fetchAuthority: async () => authority(),
       deliver: async () => ({ kind: "delivered" as const, bookingRequestId: crypto.randomUUID() }),
       maxSteps: 3,
@@ -86,14 +82,12 @@ describe("bounded admission pump", () => {
     expect(always).toEqual({ kind: "bounded", delivered: 3 });
     expect(
       await pumpAdmissions({
-        room: {},
         fetchAuthority: async () => authority(),
         deliver: async () => ({ kind: "at_capacity" as const }),
       }),
     ).toEqual({ kind: "at_capacity", delivered: 0 });
     expect(
       await pumpAdmissions({
-        room: {},
         fetchAuthority: async () => authority(),
         deliver: async () => ({ kind: "paused" as const }),
       }),
@@ -103,7 +97,6 @@ describe("bounded admission pump", () => {
   it("forwards transition draining readiness from the authority envelope", async () => {
     const seen: unknown[] = [];
     await pumpAdmissions({
-      room: {},
       fetchAuthority: async () =>
         authority({ saleStatus: "PAUSED" }, { transitionDraining: true, inventoryAvailable: false }),
       deliver: async ({ readiness }) => {

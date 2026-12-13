@@ -5,6 +5,10 @@ import {
   type SaleConfig,
 } from "@gather/contracts";
 
+function isLoopback(hostname: string): boolean {
+  return /^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(hostname);
+}
+
 /** A snapshot is not a readiness signal or a fence against later sale changes. */
 export async function fetchSaleAuthority(options: {
   eventId: string;
@@ -13,10 +17,17 @@ export async function fetchSaleAuthority(options: {
   key: InternalSigningKey;
   forward: (request: Request) => Promise<Response>;
   timeoutMs?: number;
-}): Promise<{ sale: SaleConfig; inventoryAvailable: boolean; backendHealthy: boolean } | null> {
+  local?: boolean;
+}): Promise<{
+  sale: SaleConfig;
+  inventoryAvailable: boolean;
+  backendHealthy: boolean;
+  transitionDraining: boolean;
+} | null> {
   const origin = new URL(options.origin);
   if (
-    origin.protocol !== "https:" ||
+    (origin.protocol !== "https:" &&
+      !(options.local && origin.protocol === "http:" && isLoopback(origin.hostname))) ||
     origin.username ||
     origin.password ||
     origin.pathname !== "/" ||
@@ -84,10 +95,13 @@ export async function fetchSaleAuthority(options: {
     );
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).sort().join(",");
     if (
-      Object.keys(record).sort().join(",") !== "backendHealthy,inventoryAvailable,sale" ||
+      (keys !== "backendHealthy,inventoryAvailable,sale" &&
+        keys !== "backendHealthy,inventoryAvailable,sale,transitionDraining") ||
       typeof record.inventoryAvailable !== "boolean" ||
-      typeof record.backendHealthy !== "boolean"
+      typeof record.backendHealthy !== "boolean" ||
+      ("transitionDraining" in record && typeof record.transitionDraining !== "boolean")
     )
       return null;
     const sale = saleConfigSchema.safeParse(record.sale);
@@ -101,6 +115,7 @@ export async function fetchSaleAuthority(options: {
       sale: sale.data,
       inventoryAvailable: record.inventoryAvailable,
       backendHealthy: record.backendHealthy,
+      transitionDraining: record.transitionDraining === true,
     };
   } catch {
     return null;

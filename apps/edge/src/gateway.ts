@@ -15,7 +15,17 @@ import {
   type SaleConfig,
   type WaitingRoomJoin,
 } from "@gather/contracts";
-import { saleAcceptsJoins, waitingRoomName } from "./durable-objects/waiting-room.js";
+import { deliverNextAdmission } from "./durable-objects/admission-delivery.js";
+import { pumpAdmissions } from "./durable-objects/admission-pump.js";
+import { fetchSaleAuthority } from "./durable-objects/sale-authority.js";
+import {
+  saleAcceptsJoins,
+  waitingRoomName,
+  type AdmissionAcknowledgment,
+  type AdmissionReadiness,
+  type AcknowledgeAdmissionResult,
+  type PrepareAdmissionResult,
+} from "./durable-objects/waiting-room.js";
 import type { verifyAccessToken } from "./security/auth.js";
 import { verifyTurnstile } from "./security/turnstile.js";
 import { coordinateSaleTransition, parseInternalKey } from "./durable-objects/transition-coordinator.js";
@@ -68,9 +78,16 @@ interface WaitingRoomRemote {
     timestamp: number,
   ): Promise<{ kind: string }>;
   fenceForTransition?(input: { eventId: string; saleGeneration: string; transitionId: string }): Promise<{
-    kind: "fenced" | "conflict";
+    kind: "fenced" | "draining" | "conflict";
     unresolved?: number;
   }>;
+  beginTransitionDrain?(input: {
+    eventId: string;
+    saleGeneration: string;
+    transitionId: string;
+  }): Promise<{ kind: "fenced" | "draining" | "conflict"; unresolved?: number }>;
+  prepareAdmission?(sale: SaleConfig, readiness: AdmissionReadiness): Promise<PrepareAdmissionResult>;
+  acknowledgeAdmission?(input: AdmissionAcknowledgment): Promise<AcknowledgeAdmissionResult>;
 }
 
 interface GatewayDeps {
@@ -667,7 +684,18 @@ export function createGateway({
         const room = settings.WAITING_ROOM.getByName(
           waitingRoomName(match.id.toLowerCase(), transitionInput.saleGeneration.toLowerCase()),
         );
-        if (!room.fenceForTransition) throw waitingRoomUnavailable();
+        if (!room.fenceForTransition || !room.beginTransitionDrain) throw waitingRoomUnavailable();
+        // Wrap RPC calls instead of extracting stub methods, so the stub stays
+        // the receiver when the pump invokes them through a plain object.
+        const pumpRoom =
+          room.prepareAdmission && room.acknowledgeAdmission
+            ? {
+                prepareAdmission: (sale: SaleConfig, readiness: AdmissionReadiness) =>
+                  room.prepareAdmission!(sale, readiness),
+                acknowledgeAdmission: (ack: AdmissionAcknowledgment) =>
+                  room.acknowledgeAdmission!(ack),
+              }
+            : undefined;
         const transition = await coordinateSaleTransition({
           input: {
             eventId: match.id.toLowerCase(),
@@ -680,6 +708,32 @@ export function createGateway({
           local,
           key: parsedKey[0]!,
           room,
+          pump: pumpRoom
+            ? () =>
+                pumpAdmissions({
+                  fetchAuthority: () =>
+                    fetchSaleAuthority({
+                      eventId: match.id!.toLowerCase(),
+                      saleGeneration: transitionInput.saleGeneration.toLowerCase(),
+                      origin: settings.BACKEND_ORIGIN,
+                      key: parsedKey[0]!,
+                      forward,
+                      timeoutMs,
+                      local,
+                    }),
+                  deliver: ({ sale, readiness }) =>
+                    deliverNextAdmission({
+                      room: pumpRoom,
+                      sale,
+                      readiness,
+                      origin: settings.BACKEND_ORIGIN,
+                      key: parsedKey[0]!,
+                      forward,
+                      timeoutMs,
+                      local,
+                    }),
+                })
+            : undefined,
           forward,
           timeoutMs,
         });

@@ -22,6 +22,11 @@ export interface TransitionRoom {
     saleGeneration: string;
     transitionId: string;
   }): Promise<{ kind: "fenced" | "draining" | "conflict"; unresolved?: number }>;
+  beginTransitionDrain?(input: {
+    eventId: string;
+    saleGeneration: string;
+    transitionId: string;
+  }): Promise<{ kind: "fenced" | "draining" | "conflict"; unresolved?: number }>;
 }
 
 export async function coordinateSaleTransition(options: {
@@ -31,6 +36,8 @@ export async function coordinateSaleTransition(options: {
   local: boolean;
   key: InternalSigningKey;
   room: TransitionRoom;
+  /** Bounded inline pump for already-accepted entries; the alarm pump continues between coordinator retries. */
+  pump?: (() => Promise<unknown>) | undefined;
   forward(request: Request): Promise<Response>;
   timeoutMs: number;
 }): Promise<{ status: number; body: unknown }> {
@@ -67,7 +74,21 @@ export async function coordinateSaleTransition(options: {
   );
   if (!start.ok) return { status: start.status, body: await start.json().catch(() => null) };
 
-  if (!options.room.fenceForTransition) return { status: 503, body: { error: "TEMPORARILY_UNAVAILABLE" } };
+  if (!options.room.fenceForTransition || !options.room.beginTransitionDrain)
+    return { status: 503, body: { error: "TEMPORARILY_UNAVAILABLE" } };
+  // The database sale is already PAUSED. Persist the Durable Object drain
+  // intent before pumping so no new join can appear while entries drain.
+  const drain = await options.room.beginTransitionDrain({
+    eventId: input.eventId,
+    saleGeneration: input.saleGeneration,
+    transitionId: input.transitionId,
+  });
+  if (drain.kind === "conflict") return { status: 409, body: { error: "TRANSITION_CONFLICT" } };
+  if (drain.kind === "draining" && options.pump) {
+    // Best effort only: an inconclusive pump still leaves the fence probe to
+    // report draining, and the alarm pump keeps progress between retries.
+    await options.pump().catch(() => {});
+  }
   const fence = await options.room.fenceForTransition({
     eventId: input.eventId,
     saleGeneration: input.saleGeneration,
