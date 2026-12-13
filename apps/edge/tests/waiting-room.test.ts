@@ -109,7 +109,7 @@ describe("SQLite waiting room", () => {
       ).toBe(2);
     });
   });
-  it("keeps sold-out entries waiting without admitting them or reporting a terminal rejection", async () => {
+  it("terminally rejects entries beyond the cutoff without admitting them, and the rejection persists", async () => {
     const { stub, input, sale } = setup();
     const users = [input(), input(), input()];
     for (const user of users) expect(await stub.join(user, sale)).toMatchObject({ kind: "entry" });
@@ -137,15 +137,104 @@ describe("SQLite waiting room", () => {
     expect(await stub.getEntry(users[0]!)).toMatchObject({ status: "ADMITTED" });
     for (const user of users.slice(1)) {
       expect(await stub.getEntry(user)).toMatchObject({
-        status: "WAITING",
-        failureCode: null,
+        status: "REJECTED",
+        failureCode: "INSUFFICIENT_SEATS",
         bookingRequestId: null,
+        pollAfterMs: null,
       });
     }
     const soldOut = { ...sale, saleStatus: "SOLD_OUT" as const };
     expect(await stub.prepareAdmission(soldOut, { backendHealthy: true, inventoryAvailable: false })).toEqual(
-      { kind: "sold_out" },
+      { kind: "empty" },
     );
+    // A later restock must not resurrect a terminal rejection, even after eviction.
+    const now = Math.floor(Date.now() / 1000);
+    await stub.receiveResult(
+      {
+        id: crypto.randomUUID(),
+        eventId: sale.eventId,
+        saleGeneration: sale.saleGeneration,
+        type: "INVENTORY_CHANGED" as const,
+        version: 2,
+        availableSeats: 5,
+      },
+      crypto.randomUUID(),
+      now,
+    );
+    await evictDurableObject(stub);
+    for (const user of users.slice(1)) {
+      expect(await stub.getEntry(user)).toMatchObject({ status: "REJECTED", failureCode: "INSUFFICIENT_SEATS" });
+    }
+    expect(await stub.join(users[1]!, sale)).toMatchObject({ kind: "entry", created: false, entry: { status: "REJECTED" } });
+  });
+
+  it("materializes sold-out rejections in bounded batches; a restock retains unmaterialized priority", async () => {
+    const { stub, input, sale } = setup();
+    const users = [];
+    for (let i = 0; i < 130; i++) {
+      const user = input();
+      users.push(user);
+      expect(await stub.join(user, sale)).toMatchObject({ kind: "entry" });
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const base = {
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      type: "INVENTORY_CHANGED" as const,
+    };
+    await stub.receiveResult(
+      { ...base, id: crypto.randomUUID(), version: 1, availableSeats: 0, soldOutCutoffSequence: 0 },
+      crypto.randomUUID(),
+      now,
+    );
+    // First bounded batch (<=100) is terminally rejected persistently.
+    expect(await stub.getEntry(users[0]!)).toMatchObject({ status: "REJECTED" });
+    expect(await stub.getEntry(users[99]!)).toMatchObject({ status: "REJECTED" });
+    expect(await stub.getEntry(users[100]!)).toMatchObject({ status: "WAITING" });
+    // Restock supersedes the cutoff: unmaterialized entries retain priority.
+    await stub.receiveResult(
+      { ...base, id: crypto.randomUUID(), version: 2, availableSeats: 40 },
+      crypto.randomUUID(),
+      now,
+    );
+    expect(await stub.getEntry(users[0]!)).toMatchObject({ status: "REJECTED", failureCode: "INSUFFICIENT_SEATS" });
+    expect(await stub.getEntry(users[100]!)).toMatchObject({ status: "WAITING", position: 1 });
+    expect(await stub.getEntry(users[129]!)).toMatchObject({ status: "WAITING", position: 30 });
+    const prepared = await stub.prepareAdmission(sale, { backendHealthy: true, inventoryAvailable: true });
+    expect(prepared).toMatchObject({ kind: "prepared", admission: { sequenceNumber: 101 } });
+    if (prepared.kind !== "prepared") throw new Error(prepared.kind);
+    expect(
+      await stub.acknowledgeAdmission({
+        eventId: sale.eventId,
+        saleGeneration: sale.saleGeneration,
+        admissionId: prepared.admission.admissionId,
+        bookingRequestId: crypto.randomUUID(),
+      }),
+    ).toEqual({ kind: "acknowledged" });
+  });
+
+  it("does not fence a transition while sold-out materialization is incomplete", async () => {
+    const { stub, input, sale } = setup();
+    for (let i = 0; i < 130; i++) expect(await stub.join(input(), sale)).toMatchObject({ kind: "entry" });
+    const now = Math.floor(Date.now() / 1000);
+    await stub.receiveResult(
+      {
+        id: crypto.randomUUID(),
+        eventId: sale.eventId,
+        saleGeneration: sale.saleGeneration,
+        type: "INVENTORY_CHANGED" as const,
+        version: 1,
+        availableSeats: 0,
+        soldOutCutoffSequence: 0,
+      },
+      crypto.randomUUID(),
+      now,
+    );
+    const transitionId = crypto.randomUUID();
+    const identity = { eventId: sale.eventId, saleGeneration: sale.saleGeneration, transitionId };
+    expect(await stub.fenceForTransition(identity)).toMatchObject({ kind: "draining", unresolved: 30 });
+    // The next bounded batch (driven by the fence retry) materializes the rest.
+    expect(await stub.fenceForTransition(identity)).toEqual({ kind: "fenced", unresolved: 0 });
   });
 
   it("ignores a stale sold-out cutoff that arrives after a newer restock", async () => {
@@ -181,7 +270,7 @@ describe("SQLite waiting room", () => {
     ).toMatchObject({ kind: "prepared", admission: { sequenceNumber: 1 } });
   });
 
-  it("reopens non-admitted entries when a newer inventory version supersedes the cutoff", async () => {
+  it("keeps materialized rejections terminal when a newer inventory version supersedes the cutoff", async () => {
     const { stub, input, sale } = setup();
     const first = input();
     const second = input();
@@ -199,16 +288,18 @@ describe("SQLite waiting room", () => {
       now,
     );
     expect(await stub.getEntry(first)).toMatchObject({
-      status: "WAITING",
-      failureCode: null,
+      status: "REJECTED",
+      failureCode: "INSUFFICIENT_SEATS",
+      pollAfterMs: null,
     });
     await stub.receiveResult(
       { ...base, id: crypto.randomUUID(), version: 2, availableSeats: 2 },
       crypto.randomUUID(),
       now,
     );
-    expect(await stub.getEntry(first)).toMatchObject({ status: "WAITING", position: 1 });
-    expect(await stub.getEntry(second)).toMatchObject({ status: "WAITING", position: 2 });
+    // Terminal means terminal: a restock never resurrects these entries.
+    expect(await stub.getEntry(first)).toMatchObject({ status: "REJECTED", failureCode: "INSUFFICIENT_SEATS" });
+    expect(await stub.getEntry(second)).toMatchObject({ status: "REJECTED", failureCode: "INSUFFICIENT_SEATS" });
   });
 
   it("delivers accepted entries after sale closure for a definitive backend outcome", async () => {

@@ -33,7 +33,7 @@ beforeEach(async () => {
   await resetDb(pool);
   await pool.query("TRUNCATE internal_request_nonces");
   users.length = 0;
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 7; i++) {
     const userId = randomUUID();
     users.push(userId);
     await pool.query("INSERT INTO users(id,email,display_name,password_hash) VALUES($1,$2,'Test','hash')", [
@@ -72,6 +72,25 @@ async function executeNext() {
   const claim = await claimNextForSale(pool, eventId, saleGeneration, "worker", 30);
   if (!claim) throw new Error("missing claim");
   return executeClaim(pool, claim);
+}
+
+async function signedPost(target: string, payload: unknown) {
+  const body = JSON.stringify(payload);
+  const fields = await signInternalRequest(
+    { sender: "edge", recipient: "api", method: "POST", path: target, body: new TextEncoder().encode(body) },
+    key,
+    { timestamp: Math.floor(Date.now() / 1000), nonce: randomUUID() },
+  );
+  return request(app)
+    .post(target)
+    .set({
+      "x-gather-key-id": fields.keyId,
+      "x-gather-timestamp": fields.timestamp,
+      "x-gather-nonce": fields.nonce,
+      "x-gather-signature": fields.signature,
+      "content-type": "application/json",
+    })
+    .send(body);
 }
 
 async function signedAuthority() {
@@ -185,12 +204,70 @@ it("reopens after a cancellation clears the cutoff, and the next admission may p
     )
   ).rows[0];
   expect(sale.sale_status).toBe("SALE_OPEN");
-  expect(sale.sold_out_cutoff_sequence).toBeNull();
+  // The cutoff stays on record historically (sequence 3 was admitted); only the
+  // active sold-out state clears when the sale reopens.
+  expect(sale.sold_out_cutoff_sequence).toBe("3");
   // The previously rejected beyond-cutoff entry was never admitted in PostgreSQL,
   // so a later admission of the next sequence now succeeds under the reopened sale.
   await expect(admitBookingRequest(pool, admissionFor(3))).resolves.toMatchObject({
     admissionId: expect.any(String),
   });
+});
+
+it("advances the admission-skip watermark so post-restock admissions skip materialized sequences", async () => {
+  for (let i = 0; i < 3; i++) await admitBookingRequest(pool, admissionFor(i));
+  const first = await executeNext();
+  expect(first).toMatchObject({ status: "CONFIRMED" });
+  expect(await executeNext()).toMatchObject({ status: "CONFIRMED" });
+  expect(await executeNext()).toMatchObject({ status: "REJECTED", failureCode: "INSUFFICIENT_SEATS" });
+  const soldOut = (
+    await pool.query(
+      "SELECT sold_out_inventory_version FROM event_sales WHERE event_id=$1",
+      [eventId],
+    )
+  ).rows[0];
+  const cutoffVersion = Number(soldOut.sold_out_inventory_version);
+
+  const service = new BookingsService(
+    new BookingsRepository(pool),
+    new EventsRepository(pool),
+    pino({ level: "silent" }),
+  );
+  if (!first || first.status !== "CONFIRMED") throw new Error("missing confirmation");
+  await service.cancel(users[0]!, first.bookingId);
+
+  // Unsigned and wrong-version skip reports are refused.
+  const skipBody = { eventId, saleGeneration, skipUntilSequence: 5, cutoffVersion };
+  expect(
+    (await request(app).post("/internal/sales/admission-skip").send(JSON.stringify(skipBody))).status,
+  ).toBe(401);
+  expect(
+    (await signedPost("/internal/sales/admission-skip", { ...skipBody, cutoffVersion: cutoffVersion + 9 })).status,
+  ).toBeGreaterThanOrEqual(400);
+  const skipped = await signedPost("/internal/sales/admission-skip", skipBody);
+  expect(skipped.status).toBe(200);
+  expect(skipped.body).toMatchObject({ admissionSkipUntil: 5 });
+  // Idempotent/monotonic: reporting again does not move backwards.
+  const again = await signedPost("/internal/sales/admission-skip", { ...skipBody, skipUntilSequence: 4 });
+  expect(again.body).toMatchObject({ admissionSkipUntil: 5 });
+
+  // Sequences at or below the watermark were terminally rejected in the Durable
+  // Object and must never be admitted; the next sequence after it may proceed.
+  await expect(admitBookingRequest(pool, admissionFor(4))).rejects.toThrow();
+  await expect(admitBookingRequest(pool, admissionFor(5))).resolves.toMatchObject({
+    admissionId: expect.any(String),
+  });
+
+  // Draining the reopened seat sells out again and records a fresh cutoff.
+  expect(await executeNext()).toMatchObject({ status: "CONFIRMED" });
+  const sale = (
+    await pool.query(
+      "SELECT sale_status,sold_out_cutoff_sequence,sold_out_inventory_version,admission_cursor FROM event_sales WHERE event_id=$1",
+      [eventId],
+    )
+  ).rows[0];
+  expect(sale).toMatchObject({ sale_status: "SOLD_OUT", sold_out_cutoff_sequence: "6", admission_cursor: "6" });
+  expect(Number(sale.sold_out_inventory_version)).toBeGreaterThan(cutoffVersion);
 });
 
 it("records the cutoff from the signed authority snapshot when inventory is already zero", async () => {
