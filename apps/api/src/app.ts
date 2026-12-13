@@ -63,6 +63,7 @@ export function createApp(deps: AppDeps): Express {
   app.post(
     [
       "/internal/booking-requests/admit",
+      "/internal/booking-requests/reconcile",
       "/internal/sales/authority",
       "/internal/sales/transitions/fence",
       "/internal/sales/transitions/finalize",
@@ -97,6 +98,7 @@ export function createApp(deps: AppDeps): Express {
         req.originalUrl !== target ||
         ![
           "/internal/booking-requests/admit",
+          "/internal/booking-requests/reconcile",
           "/internal/sales/authority",
           "/internal/sales/transitions/fence",
           "/internal/sales/transitions/finalize",
@@ -137,6 +139,31 @@ export function createApp(deps: AppDeps): Express {
           throw AppError.unauthorized();
         if (target === "/internal/booking-requests/admit")
           return admitBookingRequestInTransaction(client, body as never);
+        if (target === "/internal/booking-requests/reconcile") {
+          const identity = z
+            .strictObject({ eventId: z.uuid(), saleGeneration: z.uuid(), admissionId: z.uuid() })
+            .safeParse(body);
+          if (!identity.success) throw AppError.validation("Invalid reconciliation identity");
+          const found = await client.query<{
+            id: string;
+            admission_id: string;
+            status: string;
+            payload: unknown;
+          }>(
+            `SELECT r.id,r.admission_id,r.status,o.payload FROM booking_requests r
+             LEFT JOIN booking_outbox o ON o.aggregate_id=r.id AND o.event_type IN ('BOOKING_CONFIRMED','BOOKING_REJECTED')
+             WHERE r.event_id=$1 AND r.sale_generation=$2 AND r.admission_id=$3`,
+            [identity.data.eventId, identity.data.saleGeneration, identity.data.admissionId],
+          );
+          const row = found.rows[0];
+          if (!row) throw AppError.notFound("Admission not found");
+          return {
+            admissionId: row.admission_id,
+            bookingRequestId: row.id,
+            status: row.status,
+            result: row.payload ?? null,
+          };
+        }
         if (target === "/internal/sales/transitions/fence") {
           const proof = z
             .strictObject({

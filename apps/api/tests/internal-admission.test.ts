@@ -95,6 +95,39 @@ it("reconciles a persisted admission only with a valid signed request", async ()
     result: null,
   });
   expect((await request(app).post(target).set(headers).send(body)).status).toBe(401);
+  const bookingId = randomUUID();
+  const resultId = randomUUID();
+  await pool.query(
+    "INSERT INTO bookings(id,user_id,event_id,tickets,unit_price_paise,total_price_paise,booked_at) VALUES($1,$2,$3,2,100,200,now())",
+    [bookingId, userId, eventId],
+  );
+  await pool.query(
+    "UPDATE booking_requests SET status='PROCESSING',lease_owner='test',lease_expires_at=now()+interval '1 minute',attempt_count=1,processing_started_at=now() WHERE id=$1",
+    [accepted.body.bookingRequestId],
+  );
+  await pool.query(
+    "UPDATE booking_requests SET status='CONFIRMED',lease_owner=NULL,lease_expires_at=NULL,booking_id=$2,completed_at=now() WHERE id=$1",
+    [accepted.body.bookingRequestId, bookingId],
+  );
+  const notification = {
+    id: resultId,
+    type: "BOOKING_CONFIRMED",
+    eventId,
+    saleGeneration,
+    admissionId: admission.admissionId,
+    entryId: admission.waitingEntryId,
+    bookingRequestId: accepted.body.bookingRequestId,
+    bookingId,
+  };
+  await pool.query(
+    "INSERT INTO booking_outbox(id,event_type,aggregate_id,event_id,sale_generation,payload) VALUES($1,'BOOKING_CONFIRMED',$2,$3,$4,$5)",
+    [resultId, accepted.body.bookingRequestId, eventId, saleGeneration, JSON.stringify(notification)],
+  );
+  const terminal = await request(app)
+    .post(target)
+    .set(await signed(body, randomUUID(), target))
+    .send(body);
+  expect(terminal.body).toMatchObject({ status: "CONFIRMED", result: notification });
 });
 it("authenticates a current sale authority snapshot and rejects nonce replay and stale generations", async () => {
   const target = "/internal/sales/authority";
