@@ -5,6 +5,32 @@ import { runMigrations } from "../src/infrastructure/db/migrate.js";
 import { createPool } from "../src/infrastructure/db/pool.js";
 import { makePool, testDatabaseUrl } from "./helpers.js";
 
+it("protects all high-demand tables from public data API access", async () => {
+  const pool = makePool(1);
+  try {
+    await runMigrations(pool);
+    const tables = [
+      "schema_migrations",
+      "event_sales",
+      "booking_requests",
+      "booking_outbox",
+      "internal_request_nonces",
+      "sale_transitions",
+      "booking_worker_heartbeats",
+      "sold_out_rejection_grants",
+    ];
+    const result = await pool.query<{ name: string; protected: boolean }>(
+      `SELECT c.relname AS name, c.relrowsecurity AS protected FROM pg_class c
+       JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY($1)`,
+      [tables],
+    );
+    expect(result.rows).toHaveLength(tables.length);
+    expect(result.rows.every((row) => row.protected)).toBe(true);
+  } finally {
+    await pool.end();
+  }
+});
+
 it("rolls back an incomplete migration and records it only after a successful retry", async () => {
   const pool = makePool(1);
   const schema = `migration_${randomUUID().replaceAll("-", "")}`;
@@ -34,6 +60,7 @@ it("rolls back an incomplete migration and records it only after a successful re
       "0011_sold_out_cutoff.sql",
       "0012_admission_skip_until.sql",
       "0013_rejection_grants.sql",
+      "0014_supabase_hardening.sql",
     ]);
     expect(await runMigrations(pool)).toEqual([]);
     expect((await pool.query("SELECT version FROM schema_migrations ORDER BY version")).rows).toEqual([
@@ -49,6 +76,7 @@ it("rolls back an incomplete migration and records it only after a successful re
       { version: "0011_sold_out_cutoff.sql" },
       { version: "0012_admission_skip_until.sql" },
       { version: "0013_rejection_grants.sql" },
+      { version: "0014_supabase_hardening.sql" },
     ]);
   } finally {
     try {
@@ -107,6 +135,7 @@ it("adds high-demand tables to a populated baseline and preserves inventory and 
       "0011_sold_out_cutoff.sql",
       "0012_admission_skip_until.sql",
       "0013_rejection_grants.sql",
+      "0014_supabase_hardening.sql",
     ]);
     expect(await runMigrations(pool)).toEqual([]);
     expect((await pool.query("SELECT id, available_seats FROM events")).rows).toEqual([
