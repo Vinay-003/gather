@@ -692,8 +692,7 @@ export function createGateway({
             ? {
                 prepareAdmission: (sale: SaleConfig, readiness: AdmissionReadiness) =>
                   room.prepareAdmission!(sale, readiness),
-                acknowledgeAdmission: (ack: AdmissionAcknowledgment) =>
-                  room.acknowledgeAdmission!(ack),
+                acknowledgeAdmission: (ack: AdmissionAcknowledgment) => room.acknowledgeAdmission!(ack),
               }
             : undefined;
         const transition = await coordinateSaleTransition({
