@@ -214,6 +214,22 @@ it("reopens after a cancellation clears the cutoff, and the next admission may p
   });
 });
 
+it("serializes rejection grants against restock and retries an authorized grant after reopening", async () => {
+  for (let i = 0; i < 2; i++) await admitBookingRequest(pool, admissionFor(i));
+  const first = await executeNext();
+  await executeNext();
+  const version = Number((await pool.query("SELECT sold_out_inventory_version FROM event_sales WHERE event_id=$1", [eventId])).rows[0].sold_out_inventory_version);
+  const grant = { eventId, saleGeneration, skipUntilSequence: 4, cutoffVersion: version };
+  expect((await signedPost("/internal/sales/admission-skip", grant)).status).toBe(200);
+  const service = new BookingsService(new BookingsRepository(pool), new EventsRepository(pool), pino({ level: "silent" }));
+  if (!first || first.status !== "CONFIRMED") throw new Error("missing confirmation");
+  await service.cancel(users[0]!, first.bookingId);
+  expect((await signedPost("/internal/sales/admission-skip", grant)).body).toMatchObject({ admissionSkipUntil: 4 });
+  const stale = await signedPost("/internal/sales/admission-skip", { ...grant, skipUntilSequence: 5 });
+  expect(stale.status).toBe(409);
+  expect((await pool.query("SELECT admission_skip_until FROM event_sales WHERE event_id=$1", [eventId])).rows[0].admission_skip_until).toBe("4");
+});
+
 it("advances the admission-skip watermark so post-restock admissions skip materialized sequences", async () => {
   for (let i = 0; i < 3; i++) await admitBookingRequest(pool, admissionFor(i));
   const first = await executeNext();
