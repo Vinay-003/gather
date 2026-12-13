@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, expect, it } from "vitest";
 import { makePool, resetDb } from "./helpers.js";
 import { beginSaleTransition } from "../src/modules/booking-queue/sale-transition.js";
+import { recordSaleTransitionFence } from "../src/modules/booking-queue/sale-transition.js";
 
 const pool = makePool(5);
 const eventId = randomUUID();
@@ -37,4 +38,15 @@ it("pauses the current generation atomically and makes transition retries idempo
   await expect(
     beginSaleTransition(pool, { ...identity, saleGeneration: randomUUID() }),
   ).rejects.toMatchObject({ code: "SALE_GENERATION_MISMATCH" });
+});
+
+it("records a fence only after the DO and PostgreSQL both prove the generation is drained", async () => {
+  const transitionId = randomUUID();
+  await beginSaleTransition(pool, { eventId, saleGeneration, transitionId });
+  await expect(recordSaleTransitionFence(pool, { eventId, saleGeneration, transitionId, unresolvedEntries: 1 })).rejects.toMatchObject({ code: "TRANSITION_NOT_DRAINED" });
+  const outboxId = randomUUID();
+  await pool.query("INSERT INTO booking_outbox(id,event_type,aggregate_id,event_id,sale_generation,payload) VALUES($1,'SALE_PAUSED',$1,$2,$3,'{}')", [outboxId,eventId,saleGeneration]);
+  await expect(recordSaleTransitionFence(pool, { eventId, saleGeneration, transitionId, unresolvedEntries: 0 })).rejects.toMatchObject({ code: "TRANSITION_NOT_DRAINED" });
+  await pool.query("UPDATE booking_outbox SET delivered_at=now() WHERE id=$1", [outboxId]);
+  expect(await recordSaleTransitionFence(pool, { eventId, saleGeneration, transitionId, unresolvedEntries: 0 })).toMatchObject({ fenced: true });
 });
