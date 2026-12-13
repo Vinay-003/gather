@@ -53,6 +53,41 @@ async function authorize(stub: DurableObjectStub<WaitingRoom>, sale: SaleConfig)
 }
 
 describe("SQLite waiting room", () => {
+  it("does not erase a newer pending grant when a duplicate earlier response arrives late", async () => {
+    const { stub, input, sale } = setup();
+    await stub.join(input(), sale);
+    await stub.receiveResult(
+      {
+        id: crypto.randomUUID(),
+        eventId: sale.eventId,
+        saleGeneration: sale.saleGeneration,
+        type: "INVENTORY_CHANGED",
+        version: 1,
+        availableSeats: 0,
+        soldOutCutoffSequence: 0,
+      },
+      crypto.randomUUID(),
+      Math.floor(Date.now() / 1000),
+    );
+    await runInDurableObject(stub, async (instance, state) => {
+      const key = { id: "edge1", secret: new Uint8Array(32).fill(4) };
+      await instance.authorizeSoldOutBatch(
+        sale.eventId,
+        sale.saleGeneration,
+        "https://api.example.test",
+        key,
+        async () => {
+          state.storage.sql.exec("UPDATE pending_sold_out_grant SET until_sequence=2 WHERE id=1");
+          return Response.json({ admissionSkipUntil: 1 });
+        },
+      );
+      expect(
+        state.storage.sql
+          .exec<{ until_sequence: number }>("SELECT until_sequence FROM pending_sold_out_grant")
+          .one().until_sequence,
+      ).toBe(2);
+    });
+  });
   it("keeps a prepared grant through lost response and restock, then materializes the authorized batch", async () => {
     const { stub, input, sale } = setup();
     const user = input();

@@ -251,11 +251,9 @@ export class WaitingRoom extends DurableObject {
 
   /**
    * Persists terminal sold-out rejections for waiting entries beyond the
-   * active cutoff, in bounded batches. Only runs while the cutoff is the
-   * latest applied inventory version: a restock superseding it stops further
-   * materialization, so entries not yet materialized retain their priority,
-   * while materialized entries stay REJECTED forever. Caller must be inside
-   * a transactionSync.
+   * authorized cutoff, in bounded batches. A durable PostgreSQL grant is
+   * obtained before this runs. The grant remains valid after a restock.
+   * Caller must be inside a transactionSync.
    */
   #materializeCutoffBatch(cutoff: { sequence: number; version: number; until: number }): number {
     const sql = this.ctx.storage.sql;
@@ -281,16 +279,6 @@ export class WaitingRoom extends DurableObject {
       );
     }
     return rows.length;
-  }
-
-  #maxMaterializedSkip(): { sequence: number; version: number } | null {
-    const row = this.ctx.storage.sql
-      .exec<{ sequence_number: number; cutoff_version: number }>(
-        `SELECT w.sequence_number,s.cutoff_version FROM sold_out_rejections s
-         JOIN waiting_entries w ON w.id=s.entry_id ORDER BY w.sequence_number DESC LIMIT 1`,
-      )
-      .toArray()[0];
-    return row ? { sequence: row.sequence_number, version: row.cutoff_version } : null;
   }
 
   #earlierUnresolvedExists(sequence: number): boolean {
@@ -408,9 +396,7 @@ export class WaitingRoom extends DurableObject {
       if (previous && previous.transition_id !== transitionId) return { kind: "conflict" as const };
       const intent = this.#drainIntent();
       if (intent && intent !== transitionId) return { kind: "conflict" as const };
-      // Each fence attempt materializes one bounded batch first, so a
-      // generation with unmaterialized sold-out entries can never be
-      // falsely declared drained.
+      // Unmaterialized entries remain unresolved and block the fence.
       const unresolved = this.#unresolvedCount();
       if (unresolved > 0) return { kind: "draining" as const, unresolved };
       if (!previous) sql.exec("INSERT INTO transition_fence(id,transition_id) VALUES(1,?)", transitionId);
@@ -549,8 +535,6 @@ export class WaitingRoom extends DurableObject {
           result.version,
           payload,
         );
-        // If this version is a sold-out cutoff, terminally materialize the
-        // first bounded batch now; the alarm continues remaining batches.
         return { kind: "applied" as const };
       });
       await this.ctx.storage.sync();
@@ -783,7 +767,7 @@ export class WaitingRoom extends DurableObject {
     }
   }
 
-  /** Reports a newly advanced materialization watermark; failures retry next alarm. */
+  /** Persists a proposed batch, obtains an authoritative grant, then applies it. */
   async authorizeSoldOutBatch(
     eventId: string,
     saleGeneration: string,
@@ -837,7 +821,12 @@ export class WaitingRoom extends DurableObject {
           version: pending!.cutoff_version,
           until: pending!.until_sequence,
         });
-      this.ctx.storage.sql.exec("DELETE FROM pending_sold_out_grant WHERE id=1");
+      this.ctx.storage.sql.exec(
+        "DELETE FROM pending_sold_out_grant WHERE id=1 AND cutoff_sequence=? AND cutoff_version=? AND until_sequence=?",
+        pending!.cutoff_sequence,
+        pending!.cutoff_version,
+        pending!.until_sequence,
+      );
     });
     await this.ctx.storage.sync();
   }
@@ -894,9 +883,7 @@ export class WaitingRoom extends DurableObject {
     const limit = readiness?.maxOutstanding ?? defaultMaxOutstanding;
     const result = this.ctx.storage.transactionSync<PrepareAdmissionResult>(() => {
       this.#applyAuthoritySnapshot(readiness);
-      // One bounded materialization batch first: entries beyond an active
-      // cutoff become persistently terminal before head selection, so they
-      // are skipped here without any PostgreSQL inventory transaction.
+      // A prepared grant must resolve before an admission can overtake it.
       if (this.ctx.storage.sql.exec("SELECT 1 FROM pending_sold_out_grant WHERE id=1").toArray().length)
         return { kind: "paused" };
       const now = Date.now();
@@ -936,9 +923,7 @@ export class WaitingRoom extends DurableObject {
           (config.bookingMode === "QUEUED" && config.queuePolicy === "FIFO" && terminalSale));
       if (!head) return { kind: canPrepare ? "empty" : "paused" };
       // Beyond the sold-out cutoff the head was never admitted and must not
-      // be prepared. Materialization above handles the first batch; if more
-      // entries remain beyond the batch limit, report sold_out so the alarm
-      // continues materializing instead of admitting them.
+      // be prepared until the alarm authorizes a bounded batch.
       const cutoff = this.#cutoff();
       if (
         head.status === "WAITING" &&
