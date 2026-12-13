@@ -75,6 +75,27 @@ async function signed(body: string, nonce = randomUUID(), target = path) {
     "content-type": "application/json",
   };
 }
+it("reconciles a persisted admission only with a valid signed request", async () => {
+  const admission = payload();
+  const accepted = await request(app)
+    .post(path)
+    .set(await signed(JSON.stringify(admission)))
+    .send(JSON.stringify(admission));
+  expect(accepted.status).toBe(200);
+  const target = "/internal/booking-requests/reconcile";
+  const body = JSON.stringify({ eventId, saleGeneration, admissionId: admission.admissionId });
+  expect((await request(app).post(target).send(body)).status).toBe(401);
+  const headers = await signed(body, randomUUID(), target);
+  const result = await request(app).post(target).set(headers).send(body);
+  expect(result.status).toBe(200);
+  expect(result.body).toMatchObject({
+    admissionId: admission.admissionId,
+    bookingRequestId: accepted.body.bookingRequestId,
+    status: "PENDING",
+    result: null,
+  });
+  expect((await request(app).post(target).set(headers).send(body)).status).toBe(401);
+});
 it("authenticates a current sale authority snapshot and rejects nonce replay and stale generations", async () => {
   const target = "/internal/sales/authority";
   const body = JSON.stringify({ eventId, saleGeneration });
