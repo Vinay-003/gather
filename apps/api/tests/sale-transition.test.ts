@@ -58,6 +58,16 @@ it("switches generations only after the durable drain fence and keeps the succes
   ]);
   expect(rows.rows.find((row) => row.sale_generation === saleGeneration).is_current).toBe(false);
   expect(await finalizeSaleTransition(pool, input)).toMatchObject({ saleGeneration: nextGeneration });
+  // A lost response makes the coordinator repeat every step, not just finalize.
+  expect(await beginSaleTransition(pool, { eventId, saleGeneration, transitionId })).toEqual({
+    eventId,
+    saleGeneration,
+    transitionId,
+  });
+  expect(
+    await recordSaleTransitionFence(pool, { eventId, saleGeneration, transitionId, unresolvedEntries: 0 }),
+  ).toEqual({ fenced: true });
+  expect(await finalizeSaleTransition(pool, input)).toMatchObject({ saleGeneration: nextGeneration });
 });
 
 it("pauses the current generation atomically and makes transition retries idempotent", async () => {
