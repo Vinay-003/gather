@@ -220,6 +220,32 @@ it("opens a future sale into the waiting room and reports empty metrics without 
   expect(closed.body).toMatchObject({ saleStatus: "CLOSED" });
 });
 
+it("opens a direct-mode draft and closes a sold-out sale", async () => {
+  const admin = await makeUser("ADMIN", "sale-direct@example.test");
+  const created = await request(app).put(`/api/admin/events/${eventId}/sale`).set(admin).send({
+    bookingMode: "DIRECT",
+    queuePolicy: "FIFO",
+    waitingRoomOpensAt: null,
+    saleOpensAt: null,
+    saleClosesAt: null,
+    maxTicketsPerUser: 4,
+    admissionBatchSize: 5,
+  });
+  expect(created.status).toBe(200);
+  const generation = created.body.saleGeneration as string;
+  const opened = await request(app)
+    .post(`/api/admin/events/${eventId}/sale/open`)
+    .set(admin)
+    .send({ saleGeneration: generation });
+  expect(opened.body).toMatchObject({ saleStatus: "SALE_OPEN", bookingMode: "DIRECT" });
+  await pool.query("UPDATE event_sales SET sale_status='SOLD_OUT' WHERE event_id=$1", [eventId]);
+  const closed = await request(app)
+    .post(`/api/admin/events/${eventId}/sale/close`)
+    .set(admin)
+    .send({ saleGeneration: generation });
+  expect(closed.body).toMatchObject({ saleStatus: "CLOSED" });
+});
+
 it("reports per-sale queue metrics derived from PostgreSQL execution state", async () => {
   const admin = await makeUser("ADMIN", "sale-metrics@example.test");
   const created = await request(app).put(`/api/admin/events/${eventId}/sale`).set(admin).send(saleBody());

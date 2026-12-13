@@ -233,6 +233,9 @@ it("advances the admission-skip watermark so post-restock admissions skip materi
   if (!first || first.status !== "CONFIRMED") throw new Error("missing confirmation");
   await service.cancel(users[0]!, first.bookingId);
 
+  // After reopening, the authority snapshot no longer reports an active cutoff.
+  expect((await signedAuthority()).body.soldOutCutoff).toBeNull();
+
   // Unsigned and wrong-version skip reports are refused.
   const skipBody = { eventId, saleGeneration, skipUntilSequence: 5, cutoffVersion };
   expect(
@@ -242,12 +245,27 @@ it("advances the admission-skip watermark so post-restock admissions skip materi
     (await signedPost("/internal/sales/admission-skip", { ...skipBody, cutoffVersion: cutoffVersion + 9 }))
       .status,
   ).toBeGreaterThanOrEqual(400);
+  // A report not beyond the cutoff sequence itself changes nothing.
+  const atCutoffEarly = await signedPost("/internal/sales/admission-skip", {
+    ...skipBody,
+    skipUntilSequence: 3,
+  });
+  expect(atCutoffEarly.body).toMatchObject({ admissionSkipUntil: 0 });
   const skipped = await signedPost("/internal/sales/admission-skip", skipBody);
   expect(skipped.status).toBe(200);
   expect(skipped.body).toMatchObject({ admissionSkipUntil: 5 });
   // Idempotent/monotonic: reporting again does not move backwards.
   const again = await signedPost("/internal/sales/admission-skip", { ...skipBody, skipUntilSequence: 4 });
   expect(again.body).toMatchObject({ admissionSkipUntil: 5 });
+  // A report at or below the cutoff itself is a no-op returning the watermark.
+  const atCutoff = await signedPost("/internal/sales/admission-skip", { ...skipBody, skipUntilSequence: 3 });
+  expect(atCutoff.body).toMatchObject({ admissionSkipUntil: 5 });
+  // Malformed bodies and foreign generations are refused.
+  expect((await signedPost("/internal/sales/admission-skip", { eventId })).status).toBe(400);
+  expect(
+    (await signedPost("/internal/sales/admission-skip", { ...skipBody, saleGeneration: randomUUID() }))
+      .status,
+  ).toBe(409);
 
   // Sequences at or below the watermark were terminally rejected in the Durable
   // Object and must never be admitted; the next sequence after it may proceed.
@@ -270,6 +288,35 @@ it("advances the admission-skip watermark so post-restock admissions skip materi
     admission_cursor: "6",
   });
   expect(Number(sale.sold_out_inventory_version)).toBeGreaterThan(cutoffVersion);
+  // A report carrying the older cycle's cutoff version is still monotonic-safe.
+  const staleCycle = await signedPost("/internal/sales/admission-skip", {
+    eventId,
+    saleGeneration,
+    skipUntilSequence: 7,
+    cutoffVersion,
+  });
+  expect(staleCycle.body).toMatchObject({ admissionSkipUntil: 7 });
+});
+
+it("refuses admission-skip reports for a sale with no recorded cutoff", async () => {
+  const otherEvent = randomUUID();
+  const otherGeneration = randomUUID();
+  await pool.query(
+    "INSERT INTO events(id,code,name,venue,category,starts_at,price_paise,capacity,available_seats) VALUES($1,'NOCUTOFF','Test','Hall','CONCERT',now()+interval '1 day',100,5,5)",
+    [otherEvent],
+  );
+  await pool.query(
+    "INSERT INTO event_sales(event_id,sale_generation,booking_mode,sale_status,sale_opens_at,sale_closes_at) VALUES($1,$2,'QUEUED','SALE_OPEN',now()-interval '1 hour',now()+interval '1 hour')",
+    [otherEvent, otherGeneration],
+  );
+  const report = await signedPost("/internal/sales/admission-skip", {
+    eventId: otherEvent,
+    saleGeneration: otherGeneration,
+    skipUntilSequence: 9,
+    cutoffVersion: 1,
+  });
+  expect(report.status).toBe(409);
+  expect(report.body.error.code).toBe("NO_SOLD_OUT_CUTOFF");
 });
 
 it("records the cutoff from the signed authority snapshot when inventory is already zero", async () => {

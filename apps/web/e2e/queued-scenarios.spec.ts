@@ -99,9 +99,9 @@ test("a derived sold-out rejection stays terminal after a cancellation restock",
 
     // The seat is back on sale, but the terminal rejection does not flip back.
     await second.getByRole("link", { name: "← Event details" }).click();
-    await expect.poll(async () => (await second.locator("body").innerText()), { timeout: 30_000 }).toContain(
-      "1 of 1 seats available",
-    );
+    await expect
+      .poll(async () => await second.locator("body").innerText(), { timeout: 30_000 })
+      .toContain("1 of 1 seats available");
     await second.goBack();
     await expect(second.getByText("Request could not be completed")).toBeVisible({ timeout: 30_000 });
     await expect(second.getByText("INSUFFICIENT SEATS")).toBeVisible();
