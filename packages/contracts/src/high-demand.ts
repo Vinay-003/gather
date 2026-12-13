@@ -113,6 +113,48 @@ export const saleTransitionNextConfigSchema = z.strictObject({
   maxTicketsPerUser: quantitySchema,
   admissionBatchSize: batchSizeSchema,
 });
+/** Admin draft configuration. The sale-generation is server-assigned on create. */
+export const adminSaleUpsertSchema = z.strictObject({
+  saleGeneration: z.uuid().optional(),
+  bookingMode: bookingModeSchema,
+  queuePolicy: queuePolicySchema,
+  waitingRoomOpensAt: utcTimestampSchema.nullable(),
+  saleOpensAt: utcTimestampSchema.nullable(),
+  saleClosesAt: utcTimestampSchema.nullable(),
+  maxTicketsPerUser: quantitySchema,
+  admissionBatchSize: batchSizeSchema,
+});
+
+export const saleGenerationRequestSchema = z.strictObject({ saleGeneration: z.uuid() });
+
+export const queueMetricsSchema = z.strictObject({
+  eventId: z.uuid(),
+  saleGeneration: z.uuid().nullable(),
+  saleStatus: saleStatusSchema.nullable(),
+  capacity: z.number().int().min(0),
+  availableSeats: z.number().int().min(0),
+  admissionCursor: z.number().int().min(0),
+  inventoryVersion: z.number().int().min(0),
+  soldOutCutoff: z
+    .strictObject({ sequenceNumber: z.number().int().min(0), version: z.number().int().min(1) })
+    .nullable(),
+  requests: z.strictObject({
+    pending: z.number().int().min(0),
+    processing: z.number().int().min(0),
+    retryPending: z.number().int().min(0),
+    confirmed: z.number().int().min(0),
+    rejected: z.number().int().min(0),
+  }),
+  oldestUnresolvedSeconds: z.number().int().min(0).nullable(),
+  retries: z.number().int().min(0),
+  expiredLeases: z.number().int().min(0),
+  admissionsLastMinute: z.number().int().min(0),
+  completionsLastMinute: z.number().int().min(0),
+  outboxBacklog: z.number().int().min(0),
+  outboxOldestSeconds: z.number().int().min(0).nullable(),
+  workerHealthy: z.boolean(),
+});
+
 export const saleTransitionRequestSchema = z.strictObject({
   saleGeneration: z.uuid(),
   transitionId: z.uuid(),
@@ -246,6 +288,8 @@ export type AdmissionRequest = z.infer<typeof admissionRequestSchema>;
 export type AdmissionResponse = z.infer<typeof admissionResponseSchema>;
 export type ExecutionRequestStatus = z.infer<typeof executionRequestStatusSchema>;
 export type BookingRequestStatus = z.infer<typeof bookingRequestStatusSchema>;
+export type AdminSaleUpsert = z.infer<typeof adminSaleUpsertSchema>;
+export type QueueMetrics = z.infer<typeof queueMetricsSchema>;
 export type QueueResultNotification = z.infer<typeof queueResultNotificationSchema>;
 export type QueueErrorCode = z.infer<typeof queueErrorCodeSchema>;
 export type QueueFailureCode = z.infer<typeof queueFailureCodeSchema>;

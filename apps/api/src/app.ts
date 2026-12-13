@@ -19,6 +19,7 @@ import {
   finalizeSaleTransitionInTransaction,
   recordSaleTransitionFenceInTransaction,
 } from "./modules/booking-queue/sale-transition.js";
+import { closeSale, getQueueMetrics, openSale, upsertDraftSale } from "./modules/booking-queue/sale-admin.js";
 import { BookingsRepository } from "./modules/bookings/repository.js";
 import { createBookingsRouter } from "./modules/bookings/routes.js";
 import { BookingsService } from "./modules/bookings/service.js";
@@ -313,6 +314,53 @@ export function createApp(deps: AppDeps): Express {
     }),
   );
 
+  app.get(
+    "/api/admin/events/:id/sale",
+    authenticate(config, authRepo),
+    requireRole("ADMIN"),
+    asyncHandler(async (req, res) => {
+      const id = parseUuidParam(req.params.id);
+      const sale = await eventsService.getCurrentSale(id);
+      res.status(200).json(sale);
+    }),
+  );
+  app.put(
+    "/api/admin/events/:id/sale",
+    authenticate(config, authRepo),
+    requireRole("ADMIN"),
+    asyncHandler(async (req, res) => {
+      const id = parseUuidParam(req.params.id);
+      res.status(200).json(await upsertDraftSale(pool, id, req.body));
+    }),
+  );
+  app.post(
+    "/api/admin/events/:id/sale/open",
+    authenticate(config, authRepo),
+    requireRole("ADMIN"),
+    asyncHandler(async (req, res) => {
+      const id = parseUuidParam(req.params.id);
+      res.status(200).json(await openSale(pool, id, req.body));
+    }),
+  );
+  app.post(
+    "/api/admin/events/:id/sale/close",
+    authenticate(config, authRepo),
+    requireRole("ADMIN"),
+    asyncHandler(async (req, res) => {
+      const id = parseUuidParam(req.params.id);
+      res.status(200).json(await closeSale(pool, id, req.body));
+    }),
+  );
+  app.get(
+    "/api/admin/events/:id/queue-metrics",
+    authenticate(config, authRepo),
+    requireRole("ADMIN"),
+    asyncHandler(async (req, res) => {
+      const id = parseUuidParam(req.params.id);
+      res.status(200).json(await getQueueMetrics(pool, id));
+    }),
+  );
+
   app.use("/api/auth", createAuthRouter({ authService, authRepo, config, logger }));
   app.use("/api", createEventsRouter({ eventsService, bookingsService, authService, authRepo, config }));
   app.use("/api", createBookingsRouter({ bookingsService, authService, authRepo, config }));
@@ -322,7 +370,7 @@ export function createApp(deps: AppDeps): Express {
     authenticate(config, authRepo),
     requireRole("ADMIN"),
     asyncHandler(async (_req, res) => {
-      const [database, worker, queue, outbox, soldOut] = await Promise.all([
+      const [database, worker, queue, outbox, soldOut, execution] = await Promise.all([
         pool.query("SELECT 1"),
         pool.query<{ healthy: boolean; last_heartbeat_seconds: number | null }>(
           `SELECT EXISTS(SELECT 1 FROM booking_worker_heartbeats WHERE expires_at > clock_timestamp()) AS healthy,
@@ -339,6 +387,12 @@ export function createApp(deps: AppDeps): Express {
         ),
         pool.query<{ count: number }>(
           "SELECT count(*)::int AS count FROM event_sales WHERE is_current AND sale_status='SOLD_OUT'",
+        ),
+        pool.query<{ retries: string; expired_leases: number; completions_last_minute: number }>(
+          `SELECT coalesce(sum(GREATEST(attempt_count-1,0)) FILTER (WHERE status IN ('PENDING','PROCESSING','RETRY_PENDING')),0)::text AS retries,
+             count(*) FILTER (WHERE status='PROCESSING' AND lease_expires_at <= clock_timestamp())::int AS expired_leases,
+             count(*) FILTER (WHERE completed_at > clock_timestamp()-interval '60 seconds')::int AS completions_last_minute
+           FROM booking_requests`,
         ),
       ]);
       const workerHealthy = worker.rows[0]!.healthy;
@@ -360,6 +414,11 @@ export function createApp(deps: AppDeps): Express {
           oldestSeconds: outbox.rows[0]!.oldest_seconds,
         },
         queueDepth: queue.rows[0]!.depth,
+        execution: {
+          retries: Number(execution.rows[0]!.retries),
+          expiredLeases: execution.rows[0]!.expired_leases,
+          completionsLastMinute: execution.rows[0]!.completions_last_minute,
+        },
         soldOutSales: soldOut.rows[0]!.count,
         databasePool: { total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount },
       });

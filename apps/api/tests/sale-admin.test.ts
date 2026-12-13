@@ -30,9 +30,11 @@ async function makeUser(role: "ADMIN" | "CUSTOMER", email: string) {
     password: "secure-password-123",
   });
   expect(registration.status).toBe(201);
-  if (role === "ADMIN")
-    await pool.query("UPDATE users SET role='ADMIN' WHERE email=$1", [email]);
-  return { Authorization: `Bearer ${registration.body.accessToken}`, userId: registration.body.user.id as string };
+  if (role === "ADMIN") await pool.query("UPDATE users SET role='ADMIN' WHERE email=$1", [email]);
+  return {
+    Authorization: `Bearer ${registration.body.accessToken}`,
+    userId: registration.body.user.id as string,
+  };
 }
 
 beforeEach(async () => {
@@ -48,7 +50,9 @@ it("requires admin authorization for every sale-management endpoint", async () =
   const customer = await makeUser("CUSTOMER", "sale-customer@example.test");
   expect((await request(app).get(`/api/admin/events/${eventId}/sale`)).status).toBe(401);
   expect((await request(app).get(`/api/admin/events/${eventId}/sale`).set(customer)).status).toBe(403);
-  expect((await request(app).put(`/api/admin/events/${eventId}/sale`).set(customer).send(saleBody())).status).toBe(403);
+  expect(
+    (await request(app).put(`/api/admin/events/${eventId}/sale`).set(customer).send(saleBody())).status,
+  ).toBe(403);
   expect(
     (
       await request(app)
@@ -65,7 +69,9 @@ it("requires admin authorization for every sale-management endpoint", async () =
         .send({ saleGeneration: randomUUID() })
     ).status,
   ).toBe(403);
-  expect((await request(app).get(`/api/admin/events/${eventId}/queue-metrics`).set(customer)).status).toBe(403);
+  expect((await request(app).get(`/api/admin/events/${eventId}/queue-metrics`).set(customer)).status).toBe(
+    403,
+  );
 });
 
 it("creates and updates a draft sale, then opens and closes it under generation guards", async () => {
@@ -87,9 +93,9 @@ it("creates and updates a draft sale, then opens and closes it under generation 
     saleGeneration: generation,
     saleStatus: "DRAFT",
   });
-  expect(
-    (await request(app).get(`/api/admin/events/${eventId}/sale`).set(admin)).body.saleGeneration,
-  ).toBe(generation);
+  expect((await request(app).get(`/api/admin/events/${eventId}/sale`).set(admin)).body.saleGeneration).toBe(
+    generation,
+  );
 
   // Draft edits are allowed; a foreign generation is not.
   const updated = await request(app)
@@ -130,8 +136,12 @@ it("creates and updates a draft sale, then opens and closes it under generation 
     ).status,
   ).toBe(409);
   expect(
-    (await request(app).put(`/api/admin/events/${eventId}/sale`).set(admin).send(saleBody({ saleGeneration: generation })))
-      .status,
+    (
+      await request(app)
+        .put(`/api/admin/events/${eventId}/sale`)
+        .set(admin)
+        .send(saleBody({ saleGeneration: generation }))
+    ).status,
   ).toBe(409);
 
   const closed = await request(app)
@@ -164,16 +174,16 @@ it("rejects the unsupported randomized policy and invalid queued windows", async
       await request(app)
         .put(`/api/admin/events/${eventId}/sale`)
         .set(admin)
-        .send(saleBody({ saleClosesAt: new Date(Date.now() - 1000).toISOString() }))
+        .send(
+          saleBody({
+            saleOpensAt: new Date(Date.now() + 3_600_000).toISOString(),
+            saleClosesAt: new Date(Date.now() + 1_800_000).toISOString(),
+          }),
+        )
     ).status,
   ).toBeGreaterThanOrEqual(400);
   expect(
-    (
-      await request(app)
-        .put(`/api/admin/events/${randomUUID()}/sale`)
-        .set(admin)
-        .send(saleBody())
-    ).status,
+    (await request(app).put(`/api/admin/events/${randomUUID()}/sale`).set(admin).send(saleBody())).status,
   ).toBe(404);
 });
 
@@ -181,7 +191,10 @@ it("reports per-sale queue metrics derived from PostgreSQL execution state", asy
   const admin = await makeUser("ADMIN", "sale-metrics@example.test");
   const created = await request(app).put(`/api/admin/events/${eventId}/sale`).set(admin).send(saleBody());
   const generation = created.body.saleGeneration as string;
-  await request(app).post(`/api/admin/events/${eventId}/sale/open`).set(admin).send({ saleGeneration: generation });
+  await request(app)
+    .post(`/api/admin/events/${eventId}/sale/open`)
+    .set(admin)
+    .send({ saleGeneration: generation });
 
   const second = await makeUser("CUSTOMER", "sale-buyer@example.test");
   const userId = second.userId;
