@@ -16,7 +16,7 @@ export async function reportAdmissionSkip(options: {
   key: InternalSigningKey;
   forward: (request: Request) => Promise<Response>;
   local?: boolean;
-}): Promise<number | null> {
+}): Promise<number | "denied" | null> {
   const identity = admissionSkipRequestSchema.safeParse({
     eventId: options.eventId,
     saleGeneration: options.saleGeneration,
@@ -60,6 +60,7 @@ export async function reportAdmissionSkip(options: {
         },
       }),
     );
+    if (response.status === 409) return "denied";
     if (!response.ok || !response.body || Number(response.headers.get("content-length")) > 4096) return null;
     const value: unknown = JSON.parse(await response.text());
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;

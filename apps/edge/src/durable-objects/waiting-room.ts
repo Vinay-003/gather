@@ -212,6 +212,10 @@ export class WaitingRoom extends DurableObject {
           id INTEGER PRIMARY KEY CHECK(id=1), reported_until INTEGER NOT NULL DEFAULT 0
         );
         INSERT OR IGNORE INTO admission_skip_reports(id, reported_until) VALUES(1, 0);
+        CREATE TABLE IF NOT EXISTS pending_sold_out_grant (
+          id INTEGER PRIMARY KEY CHECK(id=1), cutoff_sequence INTEGER NOT NULL,
+          cutoff_version INTEGER NOT NULL, until_sequence INTEGER NOT NULL
+        );
       `);
     });
   }
@@ -253,15 +257,13 @@ export class WaitingRoom extends DurableObject {
    * while materialized entries stay REJECTED forever. Caller must be inside
    * a transactionSync.
    */
-  #materializeCutoffBatch(limit = 100): number {
-    const cutoff = this.#cutoff();
-    if (!cutoff) return 0;
+  #materializeCutoffBatch(cutoff: { sequence: number; version: number; until: number }): number {
     const sql = this.ctx.storage.sql;
     const rows = sql
       .exec<{ id: string; sequence_number: number }>(
-        "SELECT id,sequence_number FROM waiting_entries WHERE status='WAITING' AND sequence_number>? ORDER BY sequence_number LIMIT ?",
+        "SELECT id,sequence_number FROM waiting_entries WHERE status='WAITING' AND sequence_number>? AND sequence_number<=? ORDER BY sequence_number",
         cutoff.sequence,
-        limit,
+        cutoff.until,
       )
       .toArray();
     const now = Date.now();
@@ -375,7 +377,6 @@ export class WaitingRoom extends DurableObject {
         .exec<{ transition_id: string }>("SELECT transition_id FROM transition_fence WHERE id=1")
         .toArray()[0];
       if (fence && fence.transition_id !== transitionId) return { kind: "conflict" as const };
-      this.#materializeCutoffBatch();
       const unresolved = this.#unresolvedCount();
       if (fence) return { kind: "fenced" as const, unresolved };
       if (!intent)
@@ -410,7 +411,6 @@ export class WaitingRoom extends DurableObject {
       // Each fence attempt materializes one bounded batch first, so a
       // generation with unmaterialized sold-out entries can never be
       // falsely declared drained.
-      this.#materializeCutoffBatch();
       const unresolved = this.#unresolvedCount();
       if (unresolved > 0) return { kind: "draining" as const, unresolved };
       if (!previous) sql.exec("INSERT INTO transition_fence(id,transition_id) VALUES(1,?)", transitionId);
@@ -551,7 +551,6 @@ export class WaitingRoom extends DurableObject {
         );
         // If this version is a sold-out cutoff, terminally materialize the
         // first bounded batch now; the alarm continues remaining batches.
-        this.#materializeCutoffBatch();
         return { kind: "applied" as const };
       });
       await this.ctx.storage.sync();
@@ -732,9 +731,7 @@ export class WaitingRoom extends DurableObject {
         (request) => fetch(request),
         this.#admissionLocal,
       );
-      const materialized = this.ctx.storage.transactionSync(() => this.#materializeCutoffBatch());
-      if (materialized > 0) await this.ctx.storage.sync();
-      await this.#reportAdmissionSkip(eventId, saleGeneration, origin, key);
+      await this.authorizeSoldOutBatch(eventId, saleGeneration, origin, key, (request) => fetch(request));
       const outcome = await pumpAdmissions({
         fetchAuthority: () =>
           fetchSaleAuthority({
@@ -787,36 +784,60 @@ export class WaitingRoom extends DurableObject {
   }
 
   /** Reports a newly advanced materialization watermark; failures retry next alarm. */
-  async #reportAdmissionSkip(
+  async authorizeSoldOutBatch(
     eventId: string,
     saleGeneration: string,
     origin: string,
     key: InternalSigningKey,
+    forward: (request: Request) => Promise<Response>,
   ): Promise<void> {
-    const max = this.#maxMaterializedSkip();
-    if (!max) return;
-    const reported =
-      this.ctx.storage.sql
-        .exec<{ reported_until: number }>("SELECT reported_until FROM admission_skip_reports WHERE id=1")
-        .toArray()[0]?.reported_until ?? 0;
-    if (max.sequence <= reported) return;
+    let pending = this.ctx.storage.sql
+      .exec<{ cutoff_sequence: number; cutoff_version: number; until_sequence: number }>(
+        "SELECT cutoff_sequence,cutoff_version,until_sequence FROM pending_sold_out_grant WHERE id=1",
+      )
+      .toArray()[0];
+    if (!pending) {
+      const cutoff = this.#cutoff();
+      if (!cutoff) return;
+      const rows = this.ctx.storage.sql
+        .exec<{ sequence_number: number; status: string }>(
+          "SELECT sequence_number,status FROM waiting_entries WHERE sequence_number>? AND status NOT IN ('CONFIRMED','REJECTED') ORDER BY sequence_number LIMIT 100",
+          cutoff.sequence,
+        )
+        .toArray();
+      if (!rows.length || rows.some((row) => row.status !== "WAITING")) return;
+      pending = {
+        cutoff_sequence: cutoff.sequence,
+        cutoff_version: cutoff.version,
+        until_sequence: rows[rows.length - 1]!.sequence_number,
+      };
+      this.ctx.storage.sql.exec(
+        "INSERT INTO pending_sold_out_grant(id,cutoff_sequence,cutoff_version,until_sequence) VALUES(1,?,?,?)",
+        pending.cutoff_sequence,
+        pending.cutoff_version,
+        pending.until_sequence,
+      );
+      await this.ctx.storage.sync();
+    }
     const recorded = await reportAdmissionSkip({
       eventId,
       saleGeneration,
-      skipUntilSequence: max.sequence,
-      cutoffVersion: max.version,
+      skipUntilSequence: pending.until_sequence,
+      cutoffVersion: pending.cutoff_version,
       origin,
       key,
-      forward: (request) => fetch(request),
+      forward,
       local: this.#admissionLocal,
     });
     if (recorded === null) return;
     this.ctx.storage.transactionSync(() => {
-      this.ctx.storage.sql.exec(
-        "UPDATE admission_skip_reports SET reported_until=? WHERE id=1 AND reported_until<?",
-        recorded,
-        recorded,
-      );
+      if (recorded !== "denied")
+        this.#materializeCutoffBatch({
+          sequence: pending!.cutoff_sequence,
+          version: pending!.cutoff_version,
+          until: pending!.until_sequence,
+        });
+      this.ctx.storage.sql.exec("DELETE FROM pending_sold_out_grant WHERE id=1");
     });
     await this.ctx.storage.sync();
   }
@@ -876,7 +897,8 @@ export class WaitingRoom extends DurableObject {
       // One bounded materialization batch first: entries beyond an active
       // cutoff become persistently terminal before head selection, so they
       // are skipped here without any PostgreSQL inventory transaction.
-      this.#materializeCutoffBatch();
+      if (this.ctx.storage.sql.exec("SELECT 1 FROM pending_sold_out_grant WHERE id=1").toArray().length)
+        return { kind: "paused" };
       const now = Date.now();
       const sequence = this.#state().admission_cursor + 1;
       const head = this.ctx.storage.sql
@@ -918,7 +940,12 @@ export class WaitingRoom extends DurableObject {
       // entries remain beyond the batch limit, report sold_out so the alarm
       // continues materializing instead of admitting them.
       const cutoff = this.#cutoff();
-      if (head.status === "WAITING" && cutoff && head.sequence_number > cutoff.sequence)
+      if (
+        head.status === "WAITING" &&
+        cutoff &&
+        head.sequence_number > cutoff.sequence &&
+        this.#drainIntent() === null
+      )
         return { kind: "sold_out" };
       let admissionId = head.admission_id;
       if (head.status === "WAITING" && !admissionId) {

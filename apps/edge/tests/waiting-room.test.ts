@@ -37,14 +37,109 @@ function setup(eventId = crypto.randomUUID(), saleGeneration = crypto.randomUUID
   return { sale, stub: getStub(), getStub, input };
 }
 
+async function authorize(stub: DurableObjectStub<WaitingRoom>, sale: SaleConfig) {
+  await runInDurableObject(stub, (instance) =>
+    instance.authorizeSoldOutBatch(
+      sale.eventId,
+      sale.saleGeneration,
+      "https://api.example.test",
+      { id: "edge1", secret: new Uint8Array(32).fill(4) },
+      async (request) => {
+        const body = (await request.json()) as { skipUntilSequence: number };
+        return Response.json({ admissionSkipUntil: body.skipUntilSequence });
+      },
+    ),
+  );
+}
+
 describe("SQLite waiting room", () => {
+  it("keeps a prepared grant through lost response and restock, then materializes the authorized batch", async () => {
+    const { stub, input, sale } = setup();
+    const user = input();
+    await stub.join(user, sale);
+    const now = Math.floor(Date.now() / 1000);
+    const base = {
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      type: "INVENTORY_CHANGED" as const,
+    };
+    await stub.receiveResult(
+      { ...base, id: crypto.randomUUID(), version: 1, availableSeats: 0, soldOutCutoffSequence: 0 },
+      crypto.randomUUID(),
+      now,
+    );
+    const key = { id: "edge1", secret: new Uint8Array(32).fill(4) };
+    await runInDurableObject(stub, (instance) =>
+      instance.authorizeSoldOutBatch(
+        sale.eventId,
+        sale.saleGeneration,
+        "https://api.example.test",
+        key,
+        async () => {
+          throw new Error("response lost");
+        },
+      ),
+    );
+    await stub.receiveResult(
+      { ...base, id: crypto.randomUUID(), version: 2, availableSeats: 1 },
+      crypto.randomUUID(),
+      now,
+    );
+    expect(await stub.prepareAdmission(sale, { backendHealthy: true, inventoryAvailable: true })).toEqual({
+      kind: "paused",
+    });
+    await evictDurableObject(stub);
+    await authorize(stub, sale);
+    expect(await stub.getEntry(user)).toMatchObject({
+      status: "REJECTED",
+      failureCode: "INSUFFICIENT_SEATS",
+    });
+  });
+  it("keeps the entry waiting when PostgreSQL denies a stale cutoff grant", async () => {
+    const { stub, input, sale } = setup();
+    const user = input();
+    await stub.join(user, sale);
+    await stub.receiveResult(
+      {
+        id: crypto.randomUUID(),
+        eventId: sale.eventId,
+        saleGeneration: sale.saleGeneration,
+        type: "INVENTORY_CHANGED",
+        version: 1,
+        availableSeats: 0,
+        soldOutCutoffSequence: 0,
+      },
+      crypto.randomUUID(),
+      Math.floor(Date.now() / 1000),
+    );
+    await runInDurableObject(stub, (instance) =>
+      instance.authorizeSoldOutBatch(
+        sale.eventId,
+        sale.saleGeneration,
+        "https://api.example.test",
+        { id: "edge1", secret: new Uint8Array(32).fill(4) },
+        async () => new Response(null, { status: 409 }),
+      ),
+    );
+    expect(await stub.getEntry(user)).toMatchObject({ status: "WAITING" });
+  });
   it("does not terminally reject a waiting entry from an unconfirmed sold-out notification", async () => {
     const { stub, input, sale } = setup();
     const user = input();
     await stub.join(user, sale);
-    await stub.receiveResult({ id: crypto.randomUUID(), eventId: sale.eventId, saleGeneration: sale.saleGeneration,
-      type: "INVENTORY_CHANGED", version: 1, availableSeats: 0, soldOutCutoffSequence: 0 },
-      crypto.randomUUID(), Math.floor(Date.now() / 1000));
+    await stub.receiveResult(
+      {
+        id: crypto.randomUUID(),
+        eventId: sale.eventId,
+        saleGeneration: sale.saleGeneration,
+        type: "INVENTORY_CHANGED",
+        version: 1,
+        availableSeats: 0,
+        soldOutCutoffSequence: 0,
+      },
+      crypto.randomUUID(),
+      Math.floor(Date.now() / 1000),
+    );
     expect(await stub.getEntry(user)).toMatchObject({ status: "WAITING" });
   });
   it("reconciles a missed terminal result through the authoritative backend", async () => {
@@ -142,6 +237,7 @@ describe("SQLite waiting room", () => {
     expect(await stub.receiveResult(cutoff, crypto.randomUUID(), Math.floor(Date.now() / 1000))).toEqual({
       kind: "applied",
     });
+    await authorize(stub, sale);
     // Admitted at the cutoff: still draining, not derived-rejected.
     expect(await stub.getEntry(users[0]!)).toMatchObject({ status: "ADMITTED" });
     for (const user of users.slice(1)) {
@@ -203,6 +299,7 @@ describe("SQLite waiting room", () => {
       crypto.randomUUID(),
       now,
     );
+    await authorize(stub, sale);
     // First bounded batch (<=100) is terminally rejected persistently.
     expect(await stub.getEntry(users[0]!)).toMatchObject({ status: "REJECTED" });
     expect(await stub.getEntry(users[99]!)).toMatchObject({ status: "REJECTED" });
@@ -251,9 +348,10 @@ describe("SQLite waiting room", () => {
     );
     const transitionId = crypto.randomUUID();
     const identity = { eventId: sale.eventId, saleGeneration: sale.saleGeneration, transitionId };
-    // Receive applied batch 1 (100), this fence attempt batch 2 (100): 50 remain.
+    await authorize(stub, sale);
+    await authorize(stub, sale);
     expect(await stub.fenceForTransition(identity)).toMatchObject({ kind: "draining", unresolved: 50 });
-    // The next bounded batch (driven by the fence retry) materializes the rest.
+    await authorize(stub, sale);
     expect(await stub.fenceForTransition(identity)).toEqual({ kind: "fenced", unresolved: 0 });
   });
 
@@ -307,6 +405,7 @@ describe("SQLite waiting room", () => {
       crypto.randomUUID(),
       now,
     );
+    await authorize(stub, sale);
     expect(await stub.getEntry(first)).toMatchObject({
       status: "REJECTED",
       failureCode: "INSUFFICIENT_SEATS",
