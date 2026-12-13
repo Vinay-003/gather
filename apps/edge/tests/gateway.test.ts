@@ -29,6 +29,47 @@ function harness(timeoutMs = 12_000) {
 }
 
 describe("gateway", () => {
+  it("accepts a signed inventory change and forwards it to the waiting room", async () => {
+    const { handle } = harness();
+    const key = { id: "api1", secret: new Uint8Array(32).fill(7) };
+    const payload = {
+      id: crypto.randomUUID(),
+      type: "INVENTORY_CHANGED",
+      eventId,
+      saleGeneration: crypto.randomUUID(),
+      version: 1,
+      availableSeats: 5,
+    };
+    const body = new TextEncoder().encode(JSON.stringify(payload));
+    const fields = await signInternalRequest(
+      { sender: "api", recipient: "edge", method: "POST", path: "/internal/queue/results", body },
+      key,
+      { timestamp: Math.floor(Date.now() / 1000), nonce: crypto.randomUUID() },
+    );
+    const receiveResult = vi.fn(async () => ({ kind: "applied" }));
+    const response = await handle(
+      request("/internal/queue/results", {
+        method: "POST",
+        body,
+        headers: {
+          "content-type": "application/json",
+          "x-gather-key-id": fields.keyId,
+          "x-gather-timestamp": fields.timestamp,
+          "x-gather-nonce": fields.nonce,
+          "x-gather-signature": fields.signature,
+        },
+      }),
+      {
+        ...settings,
+        HIGH_DEMAND_BOOKING_ENABLED: "true",
+        INTERNAL_RESULT_KEYS: `api1:${"07".repeat(32)}`,
+        WAITING_ROOM: { getByName: () => ({ receiveResult }) },
+      } as never,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ id: payload.id });
+    expect(receiveResult).toHaveBeenCalledOnce();
+  });
   it("accepts only authenticated internal booking results and returns the receipt id", async () => {
     const { handle } = harness();
     const key = { id: "api1", secret: new Uint8Array(32).fill(7) };
