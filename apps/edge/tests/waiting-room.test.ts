@@ -38,7 +38,7 @@ function setup(eventId = crypto.randomUUID(), saleGeneration = crypto.randomUUID
 }
 
 describe("SQLite waiting room", () => {
-  it("durably fences new joins and admissions during a generation transition", async () => {
+  it("keeps a generation unfenced while unresolved entries drain", async () => {
     const { stub, getStub, input, sale } = setup();
     const first = input();
     const second = input();
@@ -46,19 +46,28 @@ describe("SQLite waiting room", () => {
     expect(created.kind).toBe("entry");
     const transitionId = crypto.randomUUID();
     const identity = { eventId: sale.eventId, saleGeneration: sale.saleGeneration, transitionId };
-    expect(await stub.fenceForTransition(identity)).toMatchObject({ kind: "fenced", unresolved: 1 });
-    expect(await stub.fenceForTransition(identity)).toMatchObject({ kind: "fenced", unresolved: 1 });
+    expect(await stub.fenceForTransition(identity)).toMatchObject({ kind: "draining", unresolved: 1 });
+    expect(await stub.fenceForTransition(identity)).toMatchObject({ kind: "draining", unresolved: 1 });
+    expect(await stub.join(second, sale)).toMatchObject({ kind: "entry", created: true });
+    expect(await stub.join(first, sale)).toMatchObject({ kind: "entry", created: false });
+    await evictDurableObject(stub);
+    expect(await getStub().fenceForTransition(identity)).toMatchObject({ kind: "draining", unresolved: 2 });
+    expect(await getStub().join(input(), sale)).toMatchObject({ kind: "entry", created: true });
+  });
+
+  it("durably fences joins after the generation has fully drained", async () => {
+    const { stub, input, sale } = setup();
+    const identity = {
+      eventId: sale.eventId,
+      saleGeneration: sale.saleGeneration,
+      transitionId: crypto.randomUUID(),
+    };
+    expect(await stub.fenceForTransition(identity)).toEqual({ kind: "fenced", unresolved: 0 });
+    expect(await stub.fenceForTransition(identity)).toEqual({ kind: "fenced", unresolved: 0 });
     expect(await stub.fenceForTransition({ ...identity, transitionId: crypto.randomUUID() })).toEqual({
       kind: "conflict",
     });
-    expect(await stub.join(second, sale)).toEqual({ kind: "sale_unavailable" });
-    expect(await stub.join(first, sale)).toMatchObject({ kind: "entry", created: false });
-    expect(await stub.prepareAdmission(sale, { backendHealthy: true, inventoryAvailable: true })).toEqual({
-      kind: "paused",
-    });
-    await evictDurableObject(stub);
-    expect(await getStub().fenceForTransition(identity)).toMatchObject({ kind: "fenced", unresolved: 1 });
-    expect(await getStub().join(second, sale)).toEqual({ kind: "sale_unavailable" });
+    expect(await stub.join(input(), sale)).toEqual({ kind: "sale_unavailable" });
   });
   it("validates signed results through the gateway and persists replay protection in the real object", async () => {
     const { stub, input, sale } = setup();

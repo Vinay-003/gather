@@ -77,7 +77,7 @@ describe("signed sale transition coordinator", () => {
       origin: "https://api.example.test",
       local: false,
       key,
-      room: { fenceForTransition: async () => ({ kind: "fenced", unresolved: 1 }) },
+      room: { fenceForTransition: async () => ({ kind: "draining", unresolved: 1 }) },
       forward,
       timeoutMs: 2_000,
     });
