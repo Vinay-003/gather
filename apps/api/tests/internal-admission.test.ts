@@ -5,6 +5,7 @@ import request from "supertest";
 import { signInternalRequest } from "@gather/contracts";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config/env.js";
+import { beginSaleTransition } from "../src/modules/booking-queue/sale-transition.js";
 import { makePool, resetDb, testDatabaseUrl, TEST_JWT_SECRET } from "./helpers.js";
 
 const pool = makePool();
@@ -114,6 +115,22 @@ it("authenticates a current sale authority snapshot and rejects nonce replay and
         .send(stale)
     ).status,
   ).toBe(409);
+});
+
+it("accepts only a signed edge drain proof and records the transition fence idempotently", async () => {
+  const transitionId = randomUUID();
+  await beginSaleTransition(pool, { eventId, saleGeneration, transitionId });
+  const target = "/internal/sales/transitions/fence";
+  const body = JSON.stringify({ eventId, saleGeneration, transitionId, unresolvedEntries: 0 });
+  const headers = await signed(body, randomUUID(), target);
+  const result = await request(app).post(target).set(headers).send(body);
+  expect(result.status).toBe(200);
+  expect(result.body).toEqual({ fenced: true });
+  expect(
+    (await pool.query("SELECT fenced_at FROM sale_transitions WHERE event_id=$1", [eventId])).rows[0]
+      .fenced_at,
+  ).toBeTruthy();
+  expect((await request(app).post(target).set(headers).send(body)).status).toBe(401);
 });
 it("accepts signed admission once, rejects nonce replay, and allows fresh-nonce idempotent retry", async () => {
   const body = JSON.stringify(payload());
