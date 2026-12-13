@@ -30,8 +30,8 @@ test. A worker fairness regression also verified that 32 locked sales do not
 indefinitely hide a later eligible sale. Automatic admission, sale transition
 fencing and the full queued booking result journey remain incomplete.
 
-On 13 December, the API suite passed 121 tests (including fresh and populated
-migration paths), the edge Worker suite passed 38 tests, the web component suite
+On 13 December, the API suite passed 128 tests (including fresh and populated
+migration paths), the edge Worker suite passed 40 tests, the web component suite
 passed 10 tests, and 12 headed Chromium regression journeys passed. Workspace
 typecheck, lint and formatting passed. These browser journeys still exercise the
 existing direct booking flow. A separate headed Chromium test now covers the
@@ -39,6 +39,8 @@ queued customer UI through local Express, Wrangler and a real Durable Object:
 registration, event selection, join (202), status (200), WAITING position 1,
 mobile overflow and axe accessibility checks passed. It does not yet execute a
 booking or receive a result notification through an alarm-driven admission.
+Wrangler persistence is isolated per E2E run so the position assertion remains
+repeatable.
 
 Fail-closed alarm groundwork is committed: a new join can arm a future advisory
 wakeup before its SQLite entry is acknowledged. The handler intentionally does
