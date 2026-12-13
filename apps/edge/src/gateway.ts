@@ -9,6 +9,8 @@ import {
   uuidSchema,
   waitingRoomJoinSchema,
   waitingRoomStatusSchema,
+  queueResultNotificationSchema,
+  verifyInternalRequest,
   type SaleConfig,
   type WaitingRoomJoin,
 } from "@gather/contracts";
@@ -34,6 +36,7 @@ export interface GatewayEnv extends RateLimitEnv {
   TURNSTILE_SECRET?: string;
   TURNSTILE_HOSTNAME?: string;
   TURNSTILE_ACTION?: string;
+  INTERNAL_RESULT_KEYS?: string;
   WAITING_ROOM?: { getByName(name: string): WaitingRoomRemote };
 }
 
@@ -56,6 +59,11 @@ interface WaitingRoomRemote {
   findJoin(input: WaitingRoomJoinInput): Promise<WaitingRoomJoinResult | { kind: "missing" }>;
   join(input: WaitingRoomJoinInput, sale: SaleConfig): Promise<WaitingRoomJoinResult>;
   getEntry(identity: WaitingRoomIdentity): Promise<unknown>;
+  receiveResult?(
+    input: import("@gather/contracts").QueueResultNotification,
+    nonce: string,
+    timestamp: number,
+  ): Promise<{ kind: string }>;
 }
 
 interface GatewayDeps {
@@ -490,6 +498,60 @@ export function createGateway({
       headers.set("access-control-expose-headers", corsResponseHeaders.join(", "));
     }
     try {
+      const internalUrl = new URL(request.url);
+      if (internalUrl.pathname === "/internal/queue/results") {
+        if (
+          settings.HIGH_DEMAND_BOOKING_ENABLED !== "true" ||
+          !settings.INTERNAL_RESULT_KEYS ||
+          !settings.WAITING_ROOM
+        )
+          throw new GatewayError(404, "NOT_FOUND", "Not found");
+        if (request.method !== "POST" || internalUrl.search || request.headers.has("origin"))
+          throw new GatewayError(401, "UNAUTHORIZED", "Access denied");
+        const parts = settings.INTERNAL_RESULT_KEYS.split(",");
+        const keys = parts.map((part) => {
+          const m = /^([a-z0-9][a-z0-9_-]{0,63}):([0-9a-f]{64,128})$/.exec(part);
+          if (!m || m[2]!.length % 2) throw new Error("Invalid result key configuration");
+          return {
+            id: m[1]!,
+            secret: Uint8Array.from(m[2]!.match(/../g)!, (value) => Number.parseInt(value, 16)),
+          };
+        });
+        const body = await readBoundedBody(request, timeoutMs);
+        if (!body) throw new GatewayError(401, "UNAUTHORIZED", "Access denied");
+        const verified = await verifyInternalRequest(
+          { sender: "api", recipient: "edge", method: "POST", path: "/internal/queue/results", body },
+          {
+            keyId: request.headers.get("x-gather-key-id") ?? "",
+            timestamp: request.headers.get("x-gather-timestamp") ?? "",
+            nonce: request.headers.get("x-gather-nonce") ?? "",
+            signature: request.headers.get("x-gather-signature") ?? "",
+          },
+          { keys, now: Math.floor(Date.now() / 1000) },
+        );
+        if (!verified) throw new GatewayError(401, "UNAUTHORIZED", "Access denied");
+        let raw: unknown;
+        try {
+          raw = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body));
+        } catch {
+          throw new GatewayError(400, "VALIDATION_ERROR", "Invalid JSON");
+        }
+        const result = queueResultNotificationSchema.safeParse(raw);
+        if (
+          !result.success ||
+          (result.data.type !== "BOOKING_CONFIRMED" && result.data.type !== "BOOKING_REJECTED")
+        )
+          throw new GatewayError(400, "VALIDATION_ERROR", "Invalid result");
+        const room = settings.WAITING_ROOM.getByName(
+          waitingRoomName(result.data.eventId, result.data.saleGeneration),
+        );
+        if (!room.receiveResult) throw waitingRoomUnavailable();
+        const receipt = await room.receiveResult(result.data, verified.nonce, verified.timestamp);
+        if (receipt.kind === "replay") throw new GatewayError(401, "UNAUTHORIZED", "Access denied");
+        if (receipt.kind !== "applied" && receipt.kind !== "duplicate")
+          throw new GatewayError(409, "ADMISSION_CONFLICT", "Result conflicts with waiting entry");
+        return Response.json({ id: result.data.id }, { status: 200, headers });
+      }
       const local = settings.LOCAL_DEVELOPMENT === "true";
       parseConfiguredOrigin(settings.FRONTEND_ORIGIN, local);
       if (origin && origin !== settings.FRONTEND_ORIGIN) {
