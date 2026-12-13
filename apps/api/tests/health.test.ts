@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import { makeApp, makePool, resetDb } from "./helpers.js";
 import type { Pool } from "../src/infrastructure/db/pool.js";
+import { randomUUID } from "node:crypto";
 
 let pool: Pool;
 
@@ -37,6 +38,40 @@ describe("health endpoints", () => {
     const live = await request(app).get("/health/live");
     expect(live.status).toBe(200);
     expect(live.body).toEqual({ status: "ok" });
+  });
+
+  it("protects operational readiness and distinguishes worker, database, and queue state", async () => {
+    const app = makeApp(pool);
+    expect((await request(app).get("/api/admin/operations/health")).status).toBe(401);
+    const email = `ops-${randomUUID()}@gather.test`;
+    const registered = await request(app).post("/api/auth/register").send({
+      displayName: "Ops Viewer",
+      email,
+      password: "ops-viewer-password-123",
+    });
+    expect(registered.status).toBe(201);
+    const customer = await request(app)
+      .get("/api/admin/operations/health")
+      .set("Authorization", `Bearer ${registered.body.accessToken}`);
+    expect(customer.status).toBe(403);
+    await pool.query("UPDATE users SET role='ADMIN' WHERE email=$1", [email]);
+    const admin = await request(app)
+      .get("/api/admin/operations/health")
+      .set("Authorization", `Bearer ${registered.body.accessToken}`);
+    expect(admin.status).toBe(200);
+    expect(admin.body).toMatchObject({
+      process: "alive",
+      database: "reachable",
+      bookingWorker: { enabled: false, healthy: false },
+      admission: { enabled: false },
+      outbox: { backlog: 0 },
+    });
+    expect(admin.body.databasePool).toMatchObject({
+      total: expect.any(Number),
+      idle: expect.any(Number),
+      waiting: expect.any(Number),
+    });
+    expect(JSON.stringify(admin.body)).not.toContain(email);
   });
 
   it("unknown routes return the error envelope with a requestId", async () => {
