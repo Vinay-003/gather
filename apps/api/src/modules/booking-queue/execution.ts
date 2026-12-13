@@ -20,12 +20,14 @@ export async function executeClaim(pool: Pool, claim: ExecutionClaim): Promise<O
       is_current: boolean;
       booking_mode: string;
       sale_status: string;
+      sale_not_open: boolean;
       sale_closed: boolean;
       max_tickets_per_user: number;
     }>(
       `SELECT r.user_id,r.requested_quantity,r.waiting_entry_id,r.admission_id,
           e.available_seats,e.price_paise,e.deleted_at IS NOT NULL AS deleted,
           e.starts_at <= clock_timestamp() AS started,s.is_current,s.booking_mode,s.sale_status,
+          s.sale_opens_at > clock_timestamp() AS sale_not_open,
           s.sale_closes_at <= clock_timestamp() AS sale_closed,s.max_tickets_per_user
         FROM booking_requests r JOIN events e ON e.id=r.event_id
         JOIN event_sales s ON s.event_id=r.event_id AND s.sale_generation=r.sale_generation
@@ -40,7 +42,7 @@ export async function executeClaim(pool: Pool, claim: ExecutionClaim): Promise<O
     else if (!row.is_current || row.booking_mode !== "QUEUED") failureCode = "SALE_GENERATION_MISMATCH";
     else if (row.started) failureCode = "EVENT_ALREADY_STARTED";
     else if (row.sale_closed || row.sale_status === "CLOSED") failureCode = "SALE_CLOSED";
-    else if (row.sale_status !== "SALE_OPEN") return null;
+    else if (row.sale_status !== "SALE_OPEN" || row.sale_not_open) return null;
     else {
       const existing = await client.query<{ quantity: string }>(
         "SELECT COALESCE(SUM(tickets),0)::text AS quantity FROM bookings WHERE event_id=$1 AND user_id=$2 AND status='CONFIRMED'",
@@ -67,7 +69,10 @@ export async function executeClaim(pool: Pool, claim: ExecutionClaim): Promise<O
         eventId: claim.eventId,
         tickets: row.requested_quantity,
         unitPricePaise: BigInt(row.price_paise),
-        idempotencyKey: claim.requestId,
+        // Queued identity is the uniquely linked booking_requests.booking_id,
+        // committed with this insertion under the request lock. Client keys
+        // belong to the separate direct-booking namespace.
+        idempotencyKey: null,
       });
       await client.query(
         "UPDATE booking_requests SET status='CONFIRMED',booking_id=$2,completed_at=clock_timestamp(),updated_at=clock_timestamp(),lease_owner=NULL,lease_expires_at=NULL WHERE id=$1",
